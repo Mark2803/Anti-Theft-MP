@@ -1,0 +1,241 @@
+// Сервер «Антивора». Node 22, без сторонних библиотек (браузер нужен только сканеру).
+// Отдаёт страницу, пускает только по ссылке из «Менеджмента» (токен проверяется
+// по базе сайта через psql, как у редактора rich-контента), показывает найденные
+// копии, принимает отметки Марка (статус, дата жалобы, № обращения), выгружает CSV
+// и запускает прогон робота вручную.
+import http from 'node:http';
+import { readFile, stat, open } from 'node:fs/promises';
+import { mkdirSync, openSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createHmac, createHash, timingSafeEqual, randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { ROOT, mskDate } from './src/common/env.js';
+import { pgEnv } from './src/common/pg-env.js';
+import { readJson, update } from './src/common/store.js';
+import { applyUserEdit, summarize, complaintText, STATUSES, newSuspect } from './src/common/lifecycle.js';
+import { suspectsCsv } from './src/common/csv.js';
+import { DIR, FILES, scanRunning } from './src/ozon/files.js';
+import { normalizeSettings, DEFAULT_SETTINGS, pagesForDay } from './src/ozon/settings.js';
+
+const cfg = {
+  port: Number(process.env.PORT || 3420),
+  host: process.env.HOST || '127.0.0.1',
+  noAuth: process.env.AUTH_DISABLED === '1',
+  secret: process.env.SESSION_SECRET || '',
+  db: process.env.DATABASE_URL || '',
+  authSql: process.env.AUTH_SQL || '',
+  ttlMin: Number(process.env.SESSION_TTL_MIN || 60),
+  cookiePath: process.env.COOKIE_PATH || '/',
+  shopName: process.env.SHOP_NAME || 'Чайный Мастер',
+};
+const PUBLIC = path.join(ROOT, 'public');
+
+if (cfg.noAuth && process.env.NODE_ENV === 'production') {
+  console.error('AUTH_DISABLED=1 нельзя включать на рабочем сервере: «Антивор» окажется открыт всем.');
+  process.exit(1);
+}
+let PG_ENV = null;
+if (!cfg.noAuth) {
+  const miss = [];
+  if (cfg.secret.length < 32) miss.push('SESSION_SECRET (не короче 32 символов)');
+  if (!cfg.db) miss.push('DATABASE_URL');
+  if (!cfg.authSql.includes(":'t")) miss.push("AUTH_SQL (запрос с :'t' или :'th')");
+  if (miss.length) { console.error(`Не хватает настроек в .env: ${miss.join(', ')}`); process.exit(1); }
+  try { PG_ENV = pgEnv(cfg.db); } catch (e) { console.error(`DATABASE_URL: ${e.message}`); process.exit(1); }
+}
+mkdirSync(DIR, { recursive: true });
+
+// --- Вход (как у редактора rich-контента) ---
+const COOKIE = 'antitheft_s';
+const sign = (v) => createHmac('sha256', cfg.secret).update(v).digest('base64url');
+function makeSession() {
+  const v = `${Date.now() + cfg.ttlMin * 60_000}.${randomBytes(8).toString('hex')}`;
+  return `${v}.${sign(v)}`;
+}
+function validSession(req) {
+  if (cfg.noAuth) return true;
+  const raw = (req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`));
+  if (!raw) return false;
+  const val = raw.slice(COOKIE.length + 1);
+  const i = val.lastIndexOf('.');
+  if (i < 0) return false;
+  const a = Buffer.from(val.slice(i + 1)); const b = Buffer.from(sign(val.slice(0, i)));
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+  return Number(val.split('.')[0]) > Date.now();
+}
+function checkToken(token) {
+  return new Promise((resolve) => {
+    if (!/^[A-Za-z0-9_-]{20,200}$/.test(token)) return resolve(false);
+    const th = createHash('sha256').update(token).digest('hex');
+    const p = spawn('psql', ['-X', '-q', '-tA', '-v', 'ON_ERROR_STOP=1', '-v', `t=${token}`, '-v', `th=${th}`],
+      { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH, ...PG_ENV } });
+    let out = ''; let err = '';
+    const timer = setTimeout(() => { p.kill(); resolve(false); }, 8000);
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('error', (e) => { clearTimeout(timer); console.error('psql не запустился:', e.message); resolve(false); });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) console.error('Проверка токена: ошибка запроса', err.trim().split('\n')[0]);
+      resolve(code === 0 && out.trim().length > 0);
+    });
+    p.stdin.end(`${cfg.authSql.trim().replace(/;?\s*$/, ';')}\n`);
+  });
+}
+const tries = new Map();
+function tooMany(ip) {
+  const now = Date.now();
+  const list = (tries.get(ip) || []).filter((t) => now - t < 600_000);
+  list.push(now); tries.set(ip, list);
+  return list.length > 20;
+}
+
+// --- Ответы ---
+const SEC = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' https://*.ozone.ru data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+};
+function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC, ...extra });
+  res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
+}
+const fail = (res, status, code, message) => send(res, status, { error: { code, message } });
+async function readBody(req, limit = 256 * 1024) {
+  let size = 0; const chunks = [];
+  for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('Слишком большой запрос'), { status: 413 }); chunks.push(c); }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Неверный JSON'), { status: 400 }); }
+}
+
+// --- Данные Ozon ---
+async function ozonState() {
+  const settings = normalizeSettings(await readJson(FILES.settings, DEFAULT_SETTINGS));
+  const suspects = Object.values(await readJson(FILES.suspects, {}));
+  const originals = Object.values(await readJson(FILES.originals, {})).map((o) => ({ sku: o.sku, title: o.title, image: o.images?.[0]?.url || '', photos: o.images?.length || 0, updatedAt: o.updatedAt }));
+  const runs = (await readJson(FILES.runs, [])).slice(0, 30);
+  const pid = scanRunning();
+  const run = pid ? await readJson(FILES.run, {}) : { running: false };
+  const order = { new: 0, confirmed: 1, complained: 2, dismissed: 3 };
+  suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
+  for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
+  return { today: mskDate(), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+}
+
+function startScan() {
+  if (scanRunning()) return false;
+  const out = openSync(path.join(DIR, 'manual-run.out'), 'w');
+  const p = spawn(process.execPath, [path.join(ROOT, 'src/ozon/scan.js')], { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });
+  p.unref();
+  return true;
+}
+
+async function tail(file, bytes = 20_000) {
+  try {
+    const s = await stat(file);
+    const fh = await open(file, 'r');
+    const len = Math.min(bytes, s.size);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, s.size - len);
+    await fh.close();
+    return buf.toString('utf8');
+  } catch { return ''; }
+}
+
+// --- Статика ---
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+async function serveStatic(res, urlPath) {
+  const rel = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+  const full = path.join(PUBLIC, path.normalize(rel));
+  if (!full.startsWith(PUBLIC + path.sep)) return fail(res, 404, 'NOT_FOUND', 'Не найдено');
+  try {
+    const s = await stat(full);
+    if (!s.isFile()) throw new Error('dir');
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ...SEC });
+    res.end(await readFile(full));
+  } catch { fail(res, 404, 'NOT_FOUND', 'Не найдено'); }
+}
+
+// --- Маршруты ---
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  const ip = String(req.headers['x-real-ip'] || req.socket.remoteAddress || '');
+  try {
+    if (p === '/api/health') return send(res, 200, { ok: true });
+
+    if (p === '/api/session' && req.method === 'POST') {
+      if (cfg.noAuth) return send(res, 200, { ok: true });
+      if (tooMany(ip)) return fail(res, 429, 'TOO_MANY', 'Слишком много попыток. Подождите 10 минут.');
+      const { token } = await readBody(req, 4096);
+      if (!(await checkToken(String(token || '')))) return fail(res, 401, 'BAD_TOKEN', 'Ссылка недействительна или устарела. Откройте «Антивор» заново из «Менеджмента».');
+      return send(res, 200, { ok: true }, undefined, {
+        'Set-Cookie': `${COOKIE}=${makeSession()}; Path=${cfg.cookiePath}; HttpOnly; Secure; SameSite=Strict; Max-Age=${cfg.ttlMin * 60}`,
+      });
+    }
+
+    if (p.startsWith('/api/')) {
+      if (!validSession(req)) return fail(res, 401, 'AUTH', 'Нужен вход через «Менеджмент»');
+      if (req.method !== 'GET' && !String(req.headers['content-type'] || '').startsWith('application/json')) return fail(res, 415, 'TYPE', 'Нужен JSON');
+
+      if (p === '/api/ozon/state' && req.method === 'GET') return send(res, 200, await ozonState());
+
+      if (p === '/api/ozon/settings' && req.method === 'PUT') {
+        const s = normalizeSettings(await readBody(req));
+        if (!s.mySkus.length) return fail(res, 400, 'NO_SKU', 'Нужен хотя бы один свой SKU');
+        await update(FILES.settings, {}, () => s);
+        return send(res, 200, { ok: true, settings: s });
+      }
+
+      const m = p.match(/^\/api\/ozon\/suspects\/(\d{5,12})$/);
+      if (m && req.method === 'PATCH') {
+        const edit = await readBody(req);
+        let found = false;
+        await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
+        return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // Добавить копию вручную (нашли сами): робот будет её перепроверять.
+      if (p === '/api/ozon/suspects' && req.method === 'POST') {
+        const b = await readBody(req);
+        const sku = String(b.sku || '').trim(); const orig = String(b.originalSku || '').trim();
+        if (!/^\d{5,12}$/.test(sku) || !/^\d{5,12}$/.test(orig)) return fail(res, 400, 'BAD_SKU', 'Нужны SKU копии и SKU своего оригинала (только цифры)');
+        await update(FILES.suspects, {}, (all) => {
+          if (all[sku]) throw Object.assign(new Error('Эта карточка уже в списке'), { status: 409 });
+          const s = newSuspect({ sku, source: 'добавлена вручную', match: { photo: 0, text: 0 }, product: { title: String(b.title || '').slice(0, 300) }, original: { sku: orig } });
+          s.status = 'confirmed'; s.lastCheckAt = '';
+          all[sku] = s;
+        });
+        return send(res, 200, { ok: true });
+      }
+
+      if (p === '/api/ozon/run' && req.method === 'POST') {
+        return startScan() ? send(res, 200, { ok: true }) : fail(res, 409, 'RUNNING', 'Прогон уже идёт');
+      }
+      if (p === '/api/ozon/log' && req.method === 'GET') return send(res, 200, { text: await tail(FILES.log) });
+
+      if (p === '/api/ozon/export.csv' && req.method === 'GET') {
+        const st = url.searchParams.get('view') || 'all';
+        let list = Object.values(await readJson(FILES.suspects, {})).filter((s) => s.status !== 'dismissed');
+        if (st === 'complain') list = list.filter((s) => s.state !== 'removed' && (s.status === 'confirmed' || s.status === 'new'));
+        if (st === 'hanging') list = list.filter((s) => s.state !== 'removed' && s.status === 'complained');
+        if (st === 'removed') list = list.filter((s) => s.state === 'removed');
+        return send(res, 200, suspectsCsv(list), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="antivor-ozon-${st}-${mskDate()}.csv"` });
+      }
+
+      if (p === '/api/wb/state' && req.method === 'GET') return send(res, 200, { ready: false });
+      return fail(res, 404, 'NOT_FOUND', 'Не найдено');
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'METHOD', 'Метод не поддерживается');
+    return serveStatic(res, p);
+  } catch (e) {
+    const status = e.status || 500;
+    if (status === 500) console.error(e);
+    return fail(res, status, 'ERROR', status === 500 ? 'Внутренняя ошибка сервера' : e.message);
+  }
+});
+
+server.listen(cfg.port, cfg.host, () => {
+  console.log(`«Антивор»: http://${cfg.host}:${cfg.port}/ ${cfg.noAuth ? '(без входа — только для проверки на своём компьютере)' : ''}`);
+});

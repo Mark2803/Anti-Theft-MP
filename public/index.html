@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Антивор — копии карточек</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <div class="mark" aria-hidden="true"></div>
+    <h1>Антивор</h1>
+    <p id="gate-msg">Откройте «Антивор» из раздела «Менеджмент» в админке сайта: ссылка там действует 60 минут.</p>
+  </div>
+</div>
+
+<header class="top">
+  <div class="brand"><div class="mark" aria-hidden="true"></div><div><b>Антивор</b><span>Менеджмент · поиск копий карточек</span></div></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="ozon" aria-selected="true">Ozon</button>
+    <button role="tab" data-tab="wb" aria-selected="false">Wildberries</button>
+  </nav>
+</header>
+
+<main id="ozon" class="panel">
+  <section class="cards" id="sum"></section>
+
+  <section class="box run">
+    <div id="run-info"></div>
+    <div class="row">
+      <button id="run-now" class="blue">Запустить проверку сейчас</button>
+      <button id="show-log" class="ghost">Журнал прогона</button>
+    </div>
+    <pre id="log" hidden></pre>
+  </section>
+
+  <section class="box">
+    <div class="list-head">
+      <div class="chips" id="views" role="group" aria-label="Что показать">
+        <button data-view="todo" aria-pressed="true">Проверить</button>
+        <button data-view="complain" aria-pressed="false">Подать жалобу</button>
+        <button data-view="hanging" aria-pressed="false">Висят после жалобы</button>
+        <button data-view="removed" aria-pressed="false">Удалены</button>
+        <button data-view="all" aria-pressed="false">Все</button>
+        <button data-view="dismissed" aria-pressed="false">Не копии</button>
+      </div>
+      <a id="csv" class="ghost btn" href="#">Скачать список (Excel)</a>
+    </div>
+    <div id="list"></div>
+  </section>
+
+  <details class="box">
+    <summary>Добавить копию вручную</summary>
+    <form id="add" class="grid3">
+      <label>SKU копии<input name="sku" inputmode="numeric" required></label>
+      <label>SKU своего оригинала<select name="originalSku" id="add-orig"></select></label>
+      <label>Заметка (название)<input name="title"></label>
+      <button class="blue">Добавить</button>
+    </form>
+    <p class="hint">Робот будет каждый день проверять эту карточку: удалена или ещё висит.</p>
+  </details>
+
+  <details class="box">
+    <summary>Свои карточки-оригиналы</summary>
+    <div id="originals" class="originals"></div>
+  </details>
+
+  <details class="box">
+    <summary>Настройки робота</summary>
+    <form id="settings" class="settings">
+      <label>Свои SKU Ozon (оригиналы), по одному в строке<textarea name="mySkus" rows="6"></textarea></label>
+      <label>Свои магазины — их товары не копии (часть адреса ozon.ru/seller/…/ или название)<textarea name="mySellers" rows="3"></textarea></label>
+      <label>Поисковые запросы, по одному в строке<textarea name="queries" rows="8"></textarea></label>
+      <div class="grid3">
+        <label>Каждый день: первые страниц выдачи<input type="number" name="topPages" min="1" max="20"></label>
+        <label>Глубокая порция: страниц в день<input type="number" name="deepPagesPerDay" min="0" max="30"></label>
+        <label>Глубокая порция: дней в круге<input type="number" name="cycleDays" min="1" max="14"></label>
+        <label>Порог совпадения фото, %<input type="number" name="minPhoto" min="30" max="100"></label>
+        <label>Порог совпадения описания, %<input type="number" name="minText" min="10" max="100"></label>
+        <label>Предел страниц за прогон<input type="number" name="maxPagesPerRun" min="10" max="2000"></label>
+        <label>Пауза между страницами от, сек<input type="number" name="delayMinSec" min="3" max="120"></label>
+        <label>до, сек<input type="number" name="delayMaxSec" min="3" max="180"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть «Похожие товары» на своих карточках</label>
+      <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon</label>
+      <p class="hint" id="plan"></p>
+      <button class="blue">Сохранить настройки</button>
+    </form>
+  </details>
+</main>
+
+<main id="wb" class="panel" hidden>
+  <section class="box empty">
+    <h2>Wildberries</h2>
+    <p>Раздел готовится: сначала запускаем и настраиваем робота на Ozon, затем таким же способом подключим Wildberries.</p>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

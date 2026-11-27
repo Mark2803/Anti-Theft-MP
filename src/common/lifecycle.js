@@ -1,0 +1,131 @@
+// Жизнь найденной копии: статусы, история, итоги. Чистые функции — покрыты тестами.
+import { mskDate, daysBetween } from './env.js';
+
+// Статусы, которые ставит Марк:
+//  new        — робот нашёл, ждёт проверки глазами;
+//  confirmed  — это копия, жалобы ещё нет;
+//  complained — жалоба подана (дата и номер обращения);
+//  dismissed  — не копия (робот больше не показывает).
+// Отдельно от статуса — состояние карточки по последней проверке робота:
+//  active / removed (карточки нет или фото заменили).
+export const STATUSES = {
+  new: 'Новая — проверить',
+  confirmed: 'Копия, жалобы нет',
+  complained: 'Жалоба подана',
+  dismissed: 'Не копия',
+};
+
+export function newSuspect({ sku, now = new Date(), source, match, product, original }) {
+  const day = mskDate(now);
+  return {
+    sku: String(sku),
+    url: `https://www.ozon.ru/product/${sku}/`,
+    title: product.title || '',
+    seller: product.seller || '',
+    sellerUrl: product.sellerUrl || '',
+    image: product.images?.[0]?.url || '',
+    originalSku: String(original.sku),
+    originalTitle: original.title || '',
+    photoPercent: match.photo ?? 0,
+    textPercent: match.text ?? 0,
+    pair: match.pair || null,
+    source,
+    status: 'new',
+    foundAt: day,
+    complaintDate: '',
+    ticket: '',
+    note: '',
+    state: 'active',
+    lastCheckAt: day,
+    removedAt: '',
+    history: [{ at: day, text: `Найдена (${source}): фото ${match.photo ?? 0} %, текст ${match.text ?? 0} %` }],
+  };
+}
+
+// Изменение от Марка из интерфейса.
+export function applyUserEdit(s, edit, now = new Date()) {
+  const day = mskDate(now);
+  const out = { ...s, history: [...(s.history || [])] };
+  if (edit.status !== undefined) {
+    if (!STATUSES[edit.status]) throw Object.assign(new Error('Неизвестный статус'), { status: 400 });
+    if (edit.status !== s.status) out.history.push({ at: day, text: `Статус: ${STATUSES[edit.status]}` });
+    out.status = edit.status;
+  }
+  if (edit.complaintDate !== undefined) {
+    const d = String(edit.complaintDate);
+    if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw Object.assign(new Error('Дата жалобы — в виде ГГГГ-ММ-ДД'), { status: 400 });
+    if (d !== s.complaintDate) out.history.push({ at: day, text: d ? `Жалоба подана ${d}` : 'Дата жалобы стёрта' });
+    out.complaintDate = d;
+    if (d && (out.status === 'new' || out.status === 'confirmed')) out.status = 'complained';
+  }
+  if (edit.ticket !== undefined) {
+    const t = String(edit.ticket).slice(0, 80);
+    if (t !== s.ticket) out.history.push({ at: day, text: `Номер обращения: ${t || '—'}` });
+    out.ticket = t;
+  }
+  if (edit.note !== undefined) out.note = String(edit.note).slice(0, 500);
+  return out;
+}
+
+// Результат ежедневной перепроверки. check: { exists, photoPercent }.
+export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {}) {
+  const day = mskDate(now);
+  const out = { ...s, history: [...(s.history || [])], lastCheckAt: day };
+  if (check.error) { out.lastCheckError = String(check.error).slice(0, 200); return out; }
+  delete out.lastCheckError;
+  const gone = !check.exists;
+  const photoChanged = check.exists && typeof check.photoPercent === 'number' && s.photoPercent >= minPhoto && check.photoPercent < minPhoto - 10;
+  if (gone || photoChanged) {
+    if (s.state !== 'removed') {
+      out.state = 'removed';
+      out.removedAt = day;
+      out.history.push({ at: day, text: gone ? 'Карточка удалена' : `Фото заменили (сейчас совпадение ${check.photoPercent} %)` });
+    }
+  } else if (s.state === 'removed') {
+    out.state = 'active';
+    out.removedAt = '';
+    out.history.push({ at: day, text: 'Карточка снова в продаже!' });
+  }
+  if (check.exists && typeof check.photoPercent === 'number') out.photoNow = check.photoPercent;
+  return out;
+}
+
+// Нужно ли перепроверять карточку сегодня.
+export function needsRecheck(s, now = new Date()) {
+  if (s.status === 'dismissed') return false;
+  if (s.lastCheckAt === mskDate(now)) return false;
+  // Удалённые — раз в 7 дней: вдруг вернутся.
+  if (s.state === 'removed') return daysBetween(s.lastCheckAt, mskDate(now)) >= 7;
+  return true;
+}
+
+// Сводка для верхних плашек и отчёта.
+export function summarize(list, now = new Date()) {
+  const today = mskDate(now);
+  const sum = { new: 0, confirmed: 0, complainedActive: 0, removed: 0, foundToday: 0, removedToday: 0, overdue: 0 };
+  for (const s of list) {
+    if (s.status === 'dismissed') continue;
+    if (s.foundAt === today) sum.foundToday++;
+    if (s.state === 'removed') { sum.removed++; if (s.removedAt === today) sum.removedToday++; continue; }
+    if (s.status === 'new') sum.new++;
+    else if (s.status === 'confirmed') sum.confirmed++;
+    else if (s.status === 'complained') {
+      sum.complainedActive++;
+      if (s.complaintDate && daysBetween(s.complaintDate, today) > 7) sum.overdue++;
+    }
+  }
+  return sum;
+}
+
+// Текст жалобы — по одной позиции, как теперь требует Ozon (SKU оригинала + SKU копии).
+export function complaintText(s, shopName = 'Чайный Мастер') {
+  const parts = [
+    `Копия нашей карточки: использованы наши фотографии/инфографика${s.textPercent >= 30 ? ' и описание' : ''} без разрешения.`,
+    `SKU оригинала: ${s.originalSku} — https://www.ozon.ru/product/${s.originalSku}/`,
+    `SKU копии: ${s.sku} — https://www.ozon.ru/product/${s.sku}/`,
+    s.seller ? `Продавец копии: ${s.seller}` : '',
+    `Совпадение фото: ${s.photoPercent} %${s.textPercent ? `, совпадение описания: ${s.textPercent} %` : ''}.`,
+    `Права на фото и тексты принадлежат продавцу «${shopName}», исходные файлы готовы предоставить.`,
+  ];
+  return parts.filter(Boolean).join('\n');
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Антивор — страница и данные (Менеджмент tea-master-team.ru)
+After=network.target postgresql.service
+
+[Service]
+User=ivanc1539
+WorkingDirectory=/home/ivanc1539/anti-theft-mp
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /home/ivanc1539/anti-theft-mp/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

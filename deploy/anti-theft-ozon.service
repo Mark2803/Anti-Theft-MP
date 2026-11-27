@@ -1,0 +1,14 @@
+[Unit]
+Description=Антивор — ночной прогон робота по Ozon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ivanc1539
+WorkingDirectory=/home/ivanc1539/anti-theft-mp
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /home/ivanc1539/anti-theft-mp/src/ozon/scan.js
+# Прогон с паузой после блокировки может идти несколько часов.
+TimeoutStartSec=5h
+Nice=10

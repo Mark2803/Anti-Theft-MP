@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Установка и обновление «Антивора» на сервере tea-master-team.ru.
+# Запускать под root:  bash /home/ivanc1539/anti-theft-mp/deploy/install.sh
+# Повторный запуск безопасен: обновит код, ничего не сотрёт (.env и data/ остаются).
+set -euo pipefail
+
+U=ivanc1539
+APP=/home/$U/anti-theft-mp
+SITE_ENV=/home/$U/tea-market-v2/backend/.env
+NGINX_DIR=/home/$U/conf/web/tea-master-team.ru
+R="runuser -u $U -- env -u NODE_ENV HOME=/home/$U"
+
+step() { echo; echo "=== $* ==="; }
+
+step "1/7 Код"
+if [ ! -d "$APP/.git" ]; then
+  $R git clone https://github.com/Mark2803/Anti-Theft-MP.git "$APP"
+else
+  cd "$APP" && $R git pull --ff-only
+fi
+cd "$APP"
+
+step "2/7 Библиотеки (Playwright)"
+$R npm install --omit=dev --no-audit --no-fund
+
+step "3/7 Браузер Chromium для робота"
+# Системные библиотеки для Chromium (нужен root), затем сам браузер — для пользователя сайта.
+npx --yes playwright install-deps chromium
+$R npx --yes playwright install chromium
+
+step "4/7 Настройки .env"
+if [ ! -f .env ]; then
+  $R cp .env.example .env
+  SECRET=$(openssl rand -hex 32)
+  DB=$(grep -E '^DATABASE_URL=' "$SITE_ENV" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+  if [ -z "$DB" ]; then echo "Не нашёл DATABASE_URL в $SITE_ENV — впишите его в $APP/.env вручную (nano .env)"; fi
+  SECRET="$SECRET" DB="$DB" awk '
+    /^SESSION_SECRET=/ { print "SESSION_SECRET=" ENVIRON["SECRET"]; next }
+    /^DATABASE_URL=/   { print "DATABASE_URL=" ENVIRON["DB"]; next }
+    { print }' .env > .env.new
+  mv .env.new .env
+  chown $U:$U .env
+  chmod 600 .env
+  echo ".env создан (секрет сгенерирован, база — как у сайта)."
+else
+  echo ".env уже есть — не трогаю."
+fi
+
+step "5/7 Автотесты"
+$R npm test 2>&1 | grep -E '^# (pass|fail)'
+
+step "6/7 Службы: страница + ночной запуск робота"
+cp deploy/anti-theft.service deploy/anti-theft-ozon.service deploy/anti-theft-ozon.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable anti-theft anti-theft-ozon.timer >/dev/null
+systemctl restart anti-theft
+systemctl restart anti-theft-ozon.timer
+
+step "7/7 nginx"
+cp deploy/nginx.ssl.conf_anti-theft "$NGINX_DIR/"
+nginx -t && systemctl reload nginx
+
+sleep 2
+echo
+echo "Страница:     $(systemctl is-active anti-theft)  $(curl -s http://127.0.0.1:3420/api/health)"
+echo "Ночной робот: $(systemctl list-timers anti-theft-ozon.timer --no-legend | awk '{print "следующий запуск " $1, $2, $3}')"
+echo "Готово."
