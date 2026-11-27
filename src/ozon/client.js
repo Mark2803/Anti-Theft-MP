@@ -5,6 +5,8 @@
 //  3) между страницами — случайная пауза; при блокировке — долгая пауза, повтор один раз, потом стоп.
 // Капчу робот не решает: это прямой путь к постоянной блокировке.
 import { chromium } from 'playwright';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { looksBlocked, nextPage } from './parse.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,8 +36,8 @@ export function pagePixels(page, bytes) {
 }
 
 export class OzonClient {
-  constructor({ delayMinSec = 8, delayMaxSec = 15, maxPages = 260, blockPauseMin = 40, proxy = '', log = console.log } = {}) {
-    Object.assign(this, { delayMinSec, delayMaxSec, maxPages, blockPauseMin, proxy, log });
+  constructor({ delayMinSec = 8, delayMaxSec = 15, maxPages = 260, blockPauseMin = 40, proxy = '', log = console.log, debugDir = '' } = {}) {
+    Object.assign(this, { delayMinSec, delayMaxSec, maxPages, blockPauseMin, proxy, log, debugDir });
     this.pages = 0;
     this.images = 0;
     this.lastAt = 0;
@@ -62,6 +64,10 @@ export class OzonClient {
     });
     await this.context.addInitScript(() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); });
     this.page = await this.context.newPage();
+    // Для разбора неудач: какие запросы не прошли и куда перенаправляли.
+    this.netLog = [];
+    this.page.on('requestfailed', (r) => this.netLog.push(`не прошёл: ${r.url().slice(0, 120)} — ${r.failure()?.errorText}`));
+    this.page.on('response', (r) => { if (r.status() >= 300 && r.status() < 400) this.netLog.push(`перенаправление ${r.status()}: ${r.url().slice(0, 100)} → ${(r.headers().location || '').slice(0, 120)}`); });
     // Отдельная пустая вкладка — только чтобы браузер уменьшал картинки для сравнения.
     this.imgPage = await this.context.newPage();
     await this.warmUp();
@@ -76,7 +82,24 @@ export class OzonClient {
       const ok = await this.page.locator('a[href*="/product/"]').count().catch(() => 0);
       if (ok > 0) return;
     }
+    await this.saveDebug('home');
     throw new BlockedError(`Ozon не пустил на главную страницу (заголовок: «${(await this.page.title().catch(() => '')).slice(0, 80)}»)`);
+  }
+
+  // Записать в журнал, что видел браузер, и сохранить снимок экрана и страницу в data/ozon/debug/.
+  async saveDebug(name) {
+    try {
+      this.log(`  адрес страницы: ${this.page.url().slice(0, 200)}`);
+      for (const l of this.netLog.slice(-12)) this.log(`  ${l}`);
+      const text = (await this.page.evaluate(() => document.body?.innerText || '').catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+      this.log(`  текст на странице: ${text || '(пусто)'}`);
+      if (this.debugDir) {
+        await mkdir(this.debugDir, { recursive: true });
+        await this.page.screenshot({ path: path.join(this.debugDir, `${name}.png`) }).catch(() => {});
+        await writeFile(path.join(this.debugDir, `${name}.html`), await this.page.content().catch(() => '')).catch(() => {});
+        this.log(`  снимок экрана: ${path.join(this.debugDir, `${name}.png`)}`);
+      }
+    } catch (e) { this.log(`  (не удалось сохранить подробности: ${e.message})`); }
   }
 
   async close() { await this.browser?.close().catch(() => {}); }

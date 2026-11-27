@@ -36,6 +36,7 @@ export async function main() {
   const client = new OzonClient({
     delayMinSec: settings.delayMinSec, delayMaxSec: settings.delayMaxSec, maxPages: settings.maxPagesPerRun,
     blockPauseMin: Number(process.env.BLOCK_PAUSE_MIN || 40), proxy: process.env.OZON_PROXY || '', log,
+    debugDir: path.join(DIR, 'debug'),
   });
   const progress = (step) => writeFileSync(FILES.run, JSON.stringify({ running: true, pid: process.pid, startedAt, step, pages: client.pages }));
 
