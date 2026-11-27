@@ -13,6 +13,7 @@ import { ROOT, mskDate } from './src/common/env.js';
 import { pgEnv } from './src/common/pg-env.js';
 import { readJson, update } from './src/common/store.js';
 import { applyUserEdit, summarize, complaintText, STATUSES, newSuspect } from './src/common/lifecycle.js';
+import { localRepo } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { normalizeSettings, DEFAULT_SETTINGS, pagesForDay } from './src/ozon/settings.js';
@@ -27,6 +28,10 @@ const cfg = {
   ttlMin: Number(process.env.SESSION_TTL_MIN || 60),
   cookiePath: process.env.COOKIE_PATH || '/',
   shopName: process.env.SHOP_NAME || 'Чайный Мастер',
+  // Ключ робота на компьютере Марка (приложение «Антивор» для Windows).
+  agentToken: process.env.AGENT_TOKEN || '',
+  // pc — робот работает только с компьютера: кнопки «Запустить» на сайте нет.
+  runMode: process.env.RUN_MODE === 'pc' ? 'pc' : 'server',
 };
 const PUBLIC = path.join(ROOT, 'public');
 
@@ -114,16 +119,18 @@ async function ozonState() {
   const suspects = Object.values(await readJson(FILES.suspects, {}));
   const originals = Object.values(await readJson(FILES.originals, {})).map((o) => ({ sku: o.sku, title: o.title, image: o.images?.[0]?.url || '', photos: o.images?.length || 0, updatedAt: o.updatedAt }));
   const runs = (await readJson(FILES.runs, [])).slice(0, 30);
+  // Прогон идёт: на сервере — жив процесс; на компьютере — состояние обновлялось последние 3 минуты.
   const pid = scanRunning();
-  const run = pid ? await readJson(FILES.run, {}) : { running: false };
+  const saved = await readJson(FILES.run, {});
+  const run = pid || (saved.running && Date.now() - (saved.at || 0) < 180_000) ? saved : { running: false };
   const order = { new: 0, confirmed: 1, complained: 2, dismissed: 3 };
   suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
   for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
-  return { today: mskDate(), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  return { today: mskDate(), runMode: cfg.runMode, settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
-  if (scanRunning()) return false;
+  if (cfg.runMode === 'pc' || scanRunning()) return false;
   const out = openSync(path.join(DIR, 'manual-run.out'), 'w');
   const p = spawn(process.execPath, [path.join(ROOT, 'src/ozon/scan.js')], { cwd: ROOT, detached: true, stdio: ['ignore', out, out], env: process.env });
   p.unref();
@@ -140,6 +147,36 @@ async function tail(file, bytes = 20_000) {
     await fh.close();
     return buf.toString('utf8');
   } catch { return ''; }
+}
+
+// --- Робот на компьютере: те же операции, что у сканера на сервере (src/ozon/repo.js) ---
+const repo = localRepo();
+async function agentApi(req, res, op) {
+  if (op === 'bundle' && req.method === 'GET') return send(res, 200, await repo.bundle());
+  if (req.method !== 'POST') return fail(res, 405, 'METHOD', 'Метод не поддерживается');
+  const b = await readBody(req, 8 * 1024 * 1024);
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  switch (op) {
+    case 'originals':
+      if (!isObj(b.originals)) return fail(res, 400, 'BAD', 'Нет данных');
+      await repo.saveOriginals(b.originals); return send(res, 200, { ok: true });
+    case 'recheck':
+      if (!/^\d{5,12}$/.test(String(b.sku)) || !isObj(b.check)) return fail(res, 400, 'BAD', 'Нет данных');
+      return send(res, 200, { suspect: await repo.recheck(String(b.sku), b.check, Number(b.minPhoto) || 60) });
+    case 'suspects':
+      if (!isObj(b.suspect) || !/^\d{5,12}$/.test(String(b.suspect.sku))) return fail(res, 400, 'BAD', 'Нет данных');
+      await repo.addSuspect(b.suspect); return send(res, 200, { ok: true });
+    case 'seen':
+      if (!isObj(b.seen)) return fail(res, 400, 'BAD', 'Нет данных');
+      await repo.saveSeen(b.seen); return send(res, 200, { ok: true });
+    case 'runs':
+      if (!isObj(b.run)) return fail(res, 400, 'BAD', 'Нет данных');
+      await repo.addRun(b.run); return send(res, 200, { ok: true });
+    case 'progress':
+      await repo.progress(isObj(b.progress) ? b.progress : { running: false }, String(b.log || '').slice(0, 200_000), Boolean(b.reset));
+      return send(res, 200, { ok: true });
+    default: return fail(res, 404, 'NOT_FOUND', 'Не найдено');
+  }
 }
 
 // --- Статика ---
@@ -172,6 +209,17 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true }, undefined, {
         'Set-Cookie': `${COOKIE}=${makeSession()}; Path=${cfg.cookiePath}; HttpOnly; Secure; SameSite=Strict; Max-Age=${cfg.ttlMin * 60}`,
       });
+    }
+
+    // API для робота на компьютере Марка: вход по ключу AGENT_TOKEN (заголовок Authorization: Bearer …).
+    if (p.startsWith('/api/agent/')) {
+      const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+      const want = Buffer.from(cfg.agentToken);
+      if (cfg.agentToken.length < 32 || got.length !== want.length || !timingSafeEqual(got, want)) {
+        if (tooMany(ip)) return fail(res, 429, 'TOO_MANY', 'Слишком много попыток');
+        return fail(res, 401, 'AGENT', 'Неверный ключ робота');
+      }
+      return agentApi(req, res, p.slice('/api/agent/ozon/'.length));
     }
 
     if (p.startsWith('/api/')) {

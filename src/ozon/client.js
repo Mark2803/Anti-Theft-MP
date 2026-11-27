@@ -36,54 +36,95 @@ export function pagePixels(page, bytes) {
 }
 
 export class OzonClient {
-  constructor({ delayMinSec = 8, delayMaxSec = 15, maxPages = 260, blockPauseMin = 40, proxy = '', log = console.log, debugDir = '' } = {}) {
-    Object.assign(this, { delayMinSec, delayMaxSec, maxPages, blockPauseMin, proxy, log, debugDir });
+  // interactive — видимое окно Chrome на компьютере Марка: при проверке «я не робот»
+  // робот ждёт, пока человек пройдёт её сам. userDataDir — свой профиль браузера
+  // (Ozon запоминает пройденную проверку). chromePath — путь к Chrome/Edge.
+  constructor({ delayMinSec = 8, delayMaxSec = 15, maxPages = 260, blockPauseMin = 40, proxy = '', log = console.log, debugDir = '',
+    chromePath = '', interactive = false, userDataDir = '', humanWaitMin = 15, onWait = null, onHuman = null } = {}) {
+    Object.assign(this, { delayMinSec, delayMaxSec, maxPages, blockPauseMin, proxy, log, debugDir, chromePath, interactive, userDataDir, humanWaitMin, onWait, onHuman });
     this.pages = 0;
     this.images = 0;
     this.lastAt = 0;
     this.blockedOnce = false;
+    this.humanAsks = 0;
   }
 
   async start() {
-    const launch = { headless: true, args: ['--disable-blink-features=AutomationControlled', '--no-sandbox'] };
-    // Если на сервере уже есть свой Chrome — можно указать его вместо скачанного Playwright.
-    if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
+    const args = ['--disable-blink-features=AutomationControlled'];
+    const opts = { locale: 'ru-RU', timezoneId: 'Europe/Moscow', extraHTTPHeaders: { 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.5' } };
+    let proxy;
     if (this.proxy) {
       const u = new URL(this.proxy);
-      launch.proxy = { server: `${u.protocol}//${u.host}`, username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) };
+      proxy = { server: `${u.protocol}//${u.host}`, username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) };
     }
-    this.browser = await chromium.launch(launch);
-    // Обычная строка браузера с той же версией, что у настоящего Chrome (без «HeadlessChrome»).
-    const major = String(this.browser.version()).split('.')[0] || '142';
-    this.context = await this.browser.newContext({
-      locale: 'ru-RU',
-      timezoneId: 'Europe/Moscow',
-      viewport: { width: 1366, height: 860 },
-      userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
-      extraHTTPHeaders: { 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.5' },
-    });
+    if (this.interactive) {
+      // Настоящее окно Chrome со своим профилем. Строку браузера не подменяем — она и так настоящая.
+      this.context = await chromium.launchPersistentContext(this.userDataDir, {
+        headless: false, executablePath: this.chromePath || undefined, args, proxy, viewport: null, ...opts,
+      });
+      this.browser = null;
+      this.page = this.context.pages()[0] || await this.context.newPage();
+    } else {
+      // На сервере — без окна.
+      this.browser = await chromium.launch({ headless: true, executablePath: this.chromePath || undefined, args: [...args, '--no-sandbox'], proxy });
+      // Обычная строка браузера с той же версией, что у настоящего Chrome (без «HeadlessChrome»).
+      const major = String(this.browser.version()).split('.')[0] || '142';
+      this.context = await this.browser.newContext({
+        ...opts,
+        viewport: { width: 1366, height: 860 },
+        userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+      });
+      this.page = await this.context.newPage();
+    }
     await this.context.addInitScript(() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); });
-    this.page = await this.context.newPage();
     // Для разбора неудач: какие запросы не прошли и куда перенаправляли.
     this.netLog = [];
     this.page.on('requestfailed', (r) => this.netLog.push(`не прошёл: ${r.url().slice(0, 120)} — ${r.failure()?.errorText}`));
     this.page.on('response', (r) => { if (r.status() >= 300 && r.status() < 400) this.netLog.push(`перенаправление ${r.status()}: ${r.url().slice(0, 100)} → ${(r.headers().location || '').slice(0, 120)}`); });
-    // Отдельная пустая вкладка — только чтобы браузер уменьшал картинки для сравнения.
+    // Отдельная вкладка — только чтобы браузер уменьшал картинки для сравнения.
     this.imgPage = await this.context.newPage();
+    await this.page.bringToFront().catch(() => {});
     await this.warmUp();
   }
 
+  async hasProducts() {
+    return (await this.page.locator('a[href*="/product/"]').count().catch(() => 0)) > 0;
+  }
+
   async warmUp() {
-    await this.page.goto('https://www.ozon.ru/', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await this.page.goto('https://www.ozon.ru/', { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch((e) => this.log(`  главная не открылась: ${e.message.split('\n')[0]}`));
     // Проверка антибота обычно проходит сама за несколько секунд. Ждём, пока на странице
-    // появятся ссылки на товары; не появились за ~40 секунд — значит, нас не пустили.
-    for (let i = 0; i < 8; i++) {
+    // появятся ссылки на товары.
+    for (let i = 0; i < (this.interactive ? 4 : 8); i++) {
       await sleep(rnd(4000, 6000));
-      const ok = await this.page.locator('a[href*="/product/"]').count().catch(() => 0);
-      if (ok > 0) return;
+      if (await this.hasProducts()) return;
     }
+    if (this.interactive && await this.askHuman()) return;
     await this.saveDebug('home');
     throw new BlockedError(`Ozon не пустил на главную страницу (заголовок: «${(await this.page.title().catch(() => '')).slice(0, 80)}»)`);
+  }
+
+  // Видимое окно: просим человека пройти проверку и ждём, пока на странице появятся товары.
+  async askHuman() {
+    this.humanAsks++;
+    if (this.humanAsks > 5) return false;
+    this.log(`Ozon просит проверку «я не робот». Пройдите её в окне Chrome — робот ждёт до ${this.humanWaitMin} минут.`);
+    await this.page.bringToFront().catch(() => {});
+    await this.onHuman?.();
+    await this.onWait?.('Ждёт: пройдите проверку Ozon в окне Chrome');
+    const until = Date.now() + this.humanWaitMin * 60_000;
+    let reminded = Date.now();
+    while (Date.now() < until) {
+      await sleep(3000);
+      if (await this.hasProducts()) { this.log('Проверка пройдена — продолжаю.'); await sleep(rnd(3000, 5000)); this.lastAt = Date.now(); return true; }
+      // Проверку прошли, но Ozon оставил не главную страницу — откроем главную сами.
+      if (!/ozon\.ru\/?$/.test(this.page.url()) && Date.now() - reminded > 60_000) {
+        reminded = Date.now();
+        await this.onHuman?.();
+      }
+    }
+    this.log('Проверку никто не прошёл — прогон остановлен.');
+    return false;
   }
 
   // Записать в журнал, что видел браузер, и сохранить снимок экрана и страницу в data/ozon/debug/.
@@ -102,7 +143,10 @@ export class OzonClient {
     } catch (e) { this.log(`  (не удалось сохранить подробности: ${e.message})`); }
   }
 
-  async close() { await this.browser?.close().catch(() => {}); }
+  async close() {
+    if (this.browser) await this.browser.close().catch(() => {});
+    else await this.context?.close().catch(() => {});
+  }
 
   async pace() {
     const wait = this.lastAt + rnd(this.delayMinSec, this.delayMaxSec) * 1000 - Date.now();
@@ -111,7 +155,7 @@ export class OzonClient {
   }
 
   // JSON страницы Ozon по её адресу на сайте (например /search/?text=…&page=2).
-  async pageJson(sitePath) {
+  async pageJson(sitePath, isRetry = false) {
     if (this.pages >= this.maxPages) throw new Error(`Достигнут предел ${this.maxPages} страниц за прогон`);
     await this.pace();
     this.pages++;
@@ -122,21 +166,31 @@ export class OzonClient {
         return { status: res.status, text: await res.text() };
       } catch (e) { return { status: 0, text: String(e) }; }
     }, api);
-    if (looksBlocked(r.status, r.text)) return this.onBlocked(sitePath);
+    if (looksBlocked(r.status, r.text)) { if (isRetry) throw new BlockedError('Ozon ограничил доступ сразу после повтора — прогон остановлен'); return this.onBlocked(sitePath); }
     if (r.status === 404) return { notFound: true };
     if (r.status !== 200) throw new Error(`Ozon ответил ${r.status} на ${sitePath}`);
-    try { return JSON.parse(r.text); } catch { return this.onBlocked(sitePath); }
+    try { return JSON.parse(r.text); } catch { if (isRetry) throw new BlockedError('Ozon вместо данных отдал страницу проверки'); return this.onBlocked(sitePath); }
   }
 
   async onBlocked(sitePath) {
+    if (this.interactive) {
+      // На компьютере: открыть главную, при необходимости попросить человека, повторить.
+      this.log('Ozon ограничил доступ — открываю главную страницу.');
+      await this.page.goto('https://www.ozon.ru/', { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+      await sleep(rnd(4000, 6000));
+      if (!(await this.hasProducts()) && !(await this.askHuman())) throw new BlockedError('Ozon ограничил доступ, проверка не пройдена — прогон остановлен');
+      this.lastAt = Date.now();
+      return this.pageJson(sitePath, true);
+    }
     if (this.blockedOnce) throw new BlockedError('Ozon снова ограничил доступ — прогон остановлен до следующего раза');
     this.blockedOnce = true;
     const min = Math.round(rnd(this.blockPauseMin * 0.75, this.blockPauseMin * 1.5));
     this.log(`Ozon ограничил доступ. Пауза ${min} мин и одна повторная попытка.`);
+    await this.onWait?.(`Пауза ${min} мин после блокировки Ozon`);
     await sleep(min * 60_000);
     await this.warmUp();
     this.lastAt = Date.now();
-    return this.pageJson(sitePath);
+    return this.pageJson(sitePath, true);
   }
 
   // Страница целиком, вместе с продолжениями (не больше extra штук).

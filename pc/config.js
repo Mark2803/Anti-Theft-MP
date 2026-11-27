@@ -1,0 +1,32 @@
+// Настройки приложения «Антивор» на компьютере Марка.
+// Всё лежит в %LOCALAPPDATA%\Antivor\ (на других системах — ~/.antivor/):
+//   config.json — адрес сервера, ключ робота, путь к браузеру, расписание;
+//   chrome-profile\ — отдельный профиль Chrome для робота (Ozon запоминает пройденную проверку);
+//   last-run.log, scan.lock — журнал и признак идущего прогона.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const HOME = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Antivor') : path.join(os.homedir(), '.antivor');
+export const PATHS = {
+  config: path.join(HOME, 'config.json'),
+  profile: path.join(HOME, 'chrome-profile'),
+  log: path.join(HOME, 'last-run.log'),
+  lock: path.join(HOME, 'scan.lock'),
+};
+
+export function loadConfig() {
+  let c = {};
+  try { c = JSON.parse(readFileSync(PATHS.config, 'utf8').replace(/^﻿/, '')); } catch { /* ещё нет */ }
+  return {
+    server: c.server || 'https://tea-master-team.ru/management/anti-theft',
+    token: c.token || '',
+    browser: c.browser || '',
+    schedule: { enabled: Boolean(c.schedule?.enabled), time: /^\d{2}:\d{2}$/.test(c.schedule?.time || '') ? c.schedule.time : '21:00' },
+  };
+}
+
+export function saveConfig(c) {
+  mkdirSync(HOME, { recursive: true });
+  writeFileSync(PATHS.config, JSON.stringify(c, null, 2));
+}

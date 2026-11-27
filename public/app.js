@@ -51,14 +51,16 @@ function render() {
 
   const r = state.run; const last = state.runs[0];
   let info = '';
-  if (r.running) info = `<p class="live">Идёт прогон: ${esc(r.step || '')} · страниц Ozon: ${r.pages ?? 0}</p>`;
+  if (r.running) info = `<p class="live">Идёт прогон${r.where ? ` (${esc(r.where)})` : ''}: ${esc(r.step || '')} · страниц Ozon: ${r.pages ?? 0}</p>`;
   if (last) {
-    info += `<p>Последний прогон: ${dt(last.startedAt)}–${dt(last.finishedAt).slice(-5)} · страниц ${last.pages}, фото ${last.images}, кандидатов ${last.candidates}, подробно ${last.detailed}, <b>новых копий ${last.found}</b>, перепроверено ${last.rechecked}, удалено ${last.removed}${last.returned ? `, <b>вернулись ${last.returned}</b>` : ''}</p>`;
+    info += `<p>Последний прогон${last.where ? ` (${esc(last.where)})` : ''}: ${dt(last.startedAt)}–${dt(last.finishedAt).slice(-5)} · страниц ${last.pages}, фото ${last.images}, кандидатов ${last.candidates}, подробно ${last.detailed}, <b>новых копий ${last.found}</b>, перепроверено ${last.rechecked}, удалено ${last.removed}${last.returned ? `, <b>вернулись ${last.returned}</b>` : ''}</p>`;
     if (last.error) info += `<p class="err">Прогон прервался: ${esc(last.error)}</p>`;
     for (const n of last.notes || []) info += `<p class="note">${esc(n)}</p>`;
-  } else if (!r.running) info = '<p>Робот ещё ни разу не запускался. Он работает каждую ночь, около 3:00 по Москве, или по кнопке.</p>';
+  } else if (!r.running) info = state.runMode === 'pc' ? '<p>Робот ещё ни разу не запускался. Он работает с вашего компьютера: ярлык «Антивор» на рабочем столе.</p>' : '<p>Робот ещё ни разу не запускался. Он работает каждую ночь, около 3:00 по Москве, или по кнопке.</p>';
   $('#run-info').innerHTML = info;
   $('#run-now').disabled = !!r.running;
+  $('#run-now').hidden = state.runMode === 'pc';
+  $('#pc-hint').hidden = state.runMode !== 'pc';
 
   for (const b of document.querySelectorAll('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
   $('#csv').href = `api/ozon/export.csv?view=${view === 'todo' || view === 'dismissed' ? 'all' : view}`;

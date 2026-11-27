@@ -17,9 +17,9 @@ export const FILES = {
 };
 
 // Номер процесса идущего прогона или 0.
-export function scanRunning() {
+export function scanRunning(lockFile = FILES.lock) {
   try {
-    const pid = Number(readFileSync(FILES.lock, 'utf8'));
+    const pid = Number(readFileSync(lockFile, 'utf8'));
     if (!pid) return 0;
     process.kill(pid, 0);
     return pid;

@@ -77,6 +77,14 @@ if [ ! -f .env ]; then
 else
   echo ".env уже есть — не трогаю."
 fi
+# Ключ для робота на компьютере Марка и режим «робот работает с компьютера» (решение Марка 27.11.2026).
+if ! grep -q '^AGENT_TOKEN=.\{32,\}' .env; then
+  sed -i '/^AGENT_TOKEN=/d' .env
+  echo "AGENT_TOKEN=$(openssl rand -hex 24)" >> .env
+  echo "Создан ключ робота AGENT_TOKEN."
+fi
+grep -q '^RUN_MODE=' .env || echo "RUN_MODE=pc" >> .env
+chown $U:$U .env && chmod 600 .env
 # Путь к Chrome — в .env (меняем только эту строку).
 if [ -n "$CHROME_BIN" ]; then
   CHROME_BIN="$CHROME_BIN" awk '/^CHROME_PATH=/ { print "CHROME_PATH=" ENVIRON["CHROME_BIN"]; f=1; next } { print } END { if (!f) print "CHROME_PATH=" ENVIRON["CHROME_BIN"] }' .env > .env.new
@@ -90,9 +98,16 @@ $R npm test 2>&1 | grep -E '^# (pass|fail)'
 step "6/7 Службы: страница + ночной запуск робота"
 cp deploy/anti-theft.service deploy/anti-theft-ozon.service deploy/anti-theft-ozon.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable anti-theft anti-theft-ozon.timer >/dev/null
+systemctl enable anti-theft >/dev/null
 systemctl restart anti-theft
-systemctl restart anti-theft-ozon.timer
+if grep -q '^RUN_MODE=pc' .env; then
+  # Робот работает с компьютера Марка — ночной запуск на сервере выключен.
+  systemctl disable --now anti-theft-ozon.timer >/dev/null 2>&1 || true
+  echo "Режим: робот запускается с компьютера (ночной запуск на сервере выключен)."
+else
+  systemctl enable anti-theft-ozon.timer >/dev/null
+  systemctl restart anti-theft-ozon.timer
+fi
 
 step "7/7 nginx"
 cp deploy/nginx.ssl.conf_anti-theft "$NGINX_DIR/"
@@ -101,5 +116,10 @@ nginx -t && systemctl reload nginx
 sleep 2
 echo
 echo "Страница:     $(systemctl is-active anti-theft)  $(curl -s http://127.0.0.1:3420/api/health)"
-echo "Ночной робот: $(systemctl list-timers anti-theft-ozon.timer --no-legend | awk '{print "следующий запуск " $1, $2, $3}')"
+if grep -q '^RUN_MODE=pc' .env; then
+  echo "Ключ робота для приложения на компьютере (скопируйте целиком):"
+  echo "  $(grep '^AGENT_TOKEN=' .env | cut -d= -f2-)"
+else
+  echo "Ночной робот: $(systemctl list-timers anti-theft-ozon.timer --no-legend | awk '{print "следующий запуск " $1, $2, $3}')"
+fi
 echo "Готово."

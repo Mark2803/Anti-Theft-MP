@@ -1,0 +1,72 @@
+// Где робот берёт и куда складывает данные.
+//  localRepo  — файлы data/ozon/ на этом же компьютере (сервер);
+//  remoteRepo — те же данные на сервере через API «Антивора» (робот на компьютере Марка).
+// Сканер работает с обоими одинаково.
+import { appendFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readJson, update } from '../common/store.js';
+import { applyRecheck } from '../common/lifecycle.js';
+import { normalizeSettings } from './settings.js';
+import { DIR, FILES } from './files.js';
+
+export function localRepo() {
+  mkdirSync(DIR, { recursive: true });
+  return {
+    async bundle() {
+      return {
+        settings: normalizeSettings(await readJson(FILES.settings, {})),
+        originals: await readJson(FILES.originals, {}),
+        suspects: await readJson(FILES.suspects, {}),
+        seen: await readJson(FILES.seen, {}),
+      };
+    },
+    async saveOriginals(originals) { await update(FILES.originals, {}, (cur) => ({ ...cur, ...originals })); },
+    async recheck(sku, check, minPhoto) {
+      const all = await update(FILES.suspects, {}, (cur) => { if (cur[sku]) cur[sku] = applyRecheck(cur[sku], check, { minPhoto }); });
+      return all[sku] || null;
+    },
+    async addSuspect(s) { await update(FILES.suspects, {}, (cur) => { if (!cur[s.sku]) cur[s.sku] = s; }); },
+    async saveSeen(seen) { await update(FILES.seen, {}, (cur) => ({ ...cur, ...seen })); },
+    async addRun(run) { await update(FILES.runs, [], (runs) => [run, ...runs].slice(0, 90)); },
+    async progress(p, logText = '', resetLog = false) {
+      writeFileSync(FILES.run, JSON.stringify({ ...p, at: Date.now() }));
+      if (resetLog) writeFileSync(FILES.log, '');
+      if (logText) appendFileSync(FILES.log, logText);
+    },
+  };
+}
+
+// API на сервере. base — адрес «Антивора», например https://tea-master-team.ru/management/anti-theft
+export function remoteRepo(base, token) {
+  const root = String(base).replace(/\/+$/, '');
+  const call = async (p, method = 'GET', body) => {
+    let last;
+    for (let i = 0; i < 4; i++) {
+      try {
+        const res = await fetch(`${root}/api/agent/ozon/${p}`, {
+          method,
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(60_000),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) throw Object.assign(new Error('Сервер не принял ключ робота (AGENT_TOKEN). Переустановите приложение с верным ключом.'), { fatal: true });
+        if (!res.ok) throw new Error(data?.error?.message || `сервер ответил ${res.status}`);
+        return data;
+      } catch (e) {
+        if (e.fatal) throw e;
+        last = e;
+        await new Promise((r) => setTimeout(r, 3000 * (i + 1)));
+      }
+    }
+    throw new Error(`Нет связи с сервером «Антивора»: ${last?.message}`);
+  };
+  return {
+    bundle: () => call('bundle'),
+    saveOriginals: (originals) => call('originals', 'POST', { originals }),
+    recheck: async (sku, check, minPhoto) => (await call('recheck', 'POST', { sku, check, minPhoto })).suspect,
+    addSuspect: (suspect) => call('suspects', 'POST', { suspect }),
+    saveSeen: (seen) => call('seen', 'POST', { seen }),
+    addRun: (run) => call('runs', 'POST', { run }),
+    progress: (p, logText = '', resetLog = false) => call('progress', 'POST', { progress: p, log: logText, reset: resetLog }),
+  };
+}
