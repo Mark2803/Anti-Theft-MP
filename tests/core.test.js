@@ -141,3 +141,28 @@ test('жизнь копии: найдена → жалоба → висит → 
   assert.ok(csv.startsWith('﻿SKU копии;'));
   assert.match(csv, /987654321;https:\/\/www\.ozon\.ru\/product\/987654321\/;Копия;Флагман;5130458333/);
 });
+
+test('журнал проверок склеивается, удалённая копия через 30 дней уходит в архив', () => {
+  const d = (s) => new Date(`${s}T09:00:00Z`);
+  let s = newSuspect({ sku: '111', now: d('2026-12-01'), source: 'похожие', match: { photo: 90, text: 0 }, product: { title: 'К' }, original: { sku: '5130458333' } });
+  s = applyUserEdit(s, { complaintDate: '2026-12-01' }, d('2026-12-01'));
+  for (const day of ['2026-12-02', '2026-12-03', '2026-12-04']) s = applyRecheck(s, { exists: true, photoPercent: 90 }, { now: d(day) });
+  const hanging = s.history.filter((h) => h.kind === 'still-active');
+  assert.equal(hanging.length, 1);
+  assert.equal(hanging[0].count, 3);
+  assert.match(hanging[0].text, /всё ещё висит после жалобы от 01\.12\.2026 \(проверок: 3, последняя 04\.12\.2026\)/);
+  s = applyRecheck(s, { exists: false }, { now: d('2026-12-05') });
+  s = applyRecheck(s, { exists: false }, { now: d('2026-12-12') });
+  assert.equal(s.archived, '');
+  s = applyRecheck(s, { exists: false }, { now: d('2027-01-05') });
+  assert.equal(s.archived, '2027-01-05');
+  assert.equal(needsRecheck(s, d('2027-02-01')), false);
+  assert.equal(summarize([s], d('2027-01-06')).archived, 1);
+  assert.equal(summarize([s], d('2027-01-06')).removed, 0);
+  // Вручную вернули из архива — робот снова проверяет.
+  s = applyUserEdit(s, { archived: false }, d('2027-01-10'));
+  assert.equal(s.archived, '');
+  assert.equal(needsRecheck(s, d('2027-01-20')), true);
+  s = applyUserEdit(s, { archived: true }, d('2027-01-21'));
+  assert.equal(s.archived, '2027-01-21');
+});

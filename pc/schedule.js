@@ -7,12 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 export const TASK = 'Antivor-Ozon';
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Полный путь к PowerShell: при запуске с ярлыка в PATH его может не быть (ошибка «spawn powershell ENOENT»).
+export const POWERSHELL = process.platform === 'win32'
+  ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  : 'powershell';
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`; // строка для PowerShell
 
 function ps(script) {
   return new Promise((resolve, reject) => {
     if (process.platform !== 'win32') return reject(new Error('Расписание работает только в Windows'));
-    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`],
+    execFile(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`],
       { windowsHide: true, timeout: 30_000 }, (err, out, errOut) => (err ? reject(new Error((errOut || err.message).trim().split('\n')[0])) : resolve(out.trim())));
   });
 }

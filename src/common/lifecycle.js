@@ -38,6 +38,7 @@ export function newSuspect({ sku, now = new Date(), source, match, product, orig
     state: 'active',
     lastCheckAt: day,
     removedAt: '',
+    archived: '',
     history: [{ at: day, text: `Найдена (${source}): фото ${match.photo ?? 0} %, текст ${match.text ?? 0} %` }],
   };
 }
@@ -54,7 +55,7 @@ export function applyUserEdit(s, edit, now = new Date()) {
   if (edit.complaintDate !== undefined) {
     const d = String(edit.complaintDate);
     if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw Object.assign(new Error('Дата жалобы — в виде ГГГГ-ММ-ДД'), { status: 400 });
-    if (d !== s.complaintDate) out.history.push({ at: day, text: d ? `Жалоба подана ${d}` : 'Дата жалобы стёрта' });
+    if (d !== s.complaintDate) out.history.push({ at: day, text: d ? `Жалоба подана ${d.split('-').reverse().join('.')}` : 'Дата жалобы стёрта' });
     out.complaintDate = d;
     if (d && (out.status === 'new' || out.status === 'confirmed')) out.status = 'complained';
   }
@@ -64,13 +65,30 @@ export function applyUserEdit(s, edit, now = new Date()) {
     out.ticket = t;
   }
   if (edit.note !== undefined) out.note = String(edit.note).slice(0, 500);
+  if (edit.archived !== undefined) {
+    const on = Boolean(edit.archived);
+    if (on && !s.archived) { out.archived = day; out.history.push({ at: day, text: 'Перенесена в архив вручную' }); }
+    if (!on && s.archived) { out.archived = ''; out.history.push({ at: day, text: 'Возвращена из архива — робот снова проверяет' }); }
+  }
   return out;
 }
 
 // Результат ежедневной перепроверки. check: { exists, photoPercent }.
+// Через сколько дней удалённая копия, которая так и не вернулась, уходит в архив.
+export const ARCHIVE_AFTER_DAYS = 30;
+
+// Результат ежедневной перепроверки. check: { exists, photoPercent }.
+// В историю пишется каждая проверка; одинаковые подряд («всё ещё висит») склеиваются в одну строку.
 export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {}) {
   const day = mskDate(now);
   const out = { ...s, history: [...(s.history || [])], lastCheckAt: day };
+  const note = (text, kind) => {
+    const last = out.history.at(-1);
+    if (kind && last?.kind === kind) {
+      const n = (last.count || 1) + 1;
+      out.history[out.history.length - 1] = { ...last, count: n, to: day, text: `${text} (проверок: ${n}, последняя ${day.split('-').reverse().join('.')})` };
+    } else out.history.push(kind ? { at: day, kind, count: 1, text } : { at: day, text });
+  };
   if (check.error) { out.lastCheckError = String(check.error).slice(0, 200); return out; }
   delete out.lastCheckError;
   const gone = !check.exists;
@@ -79,12 +97,24 @@ export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {})
     if (s.state !== 'removed') {
       out.state = 'removed';
       out.removedAt = day;
-      out.history.push({ at: day, text: gone ? 'Карточка удалена' : `Фото заменили (сейчас совпадение ${check.photoPercent} %)` });
+      note(gone ? 'Карточка удалена' : `Фото заменили (сейчас совпадение ${check.photoPercent} %)`);
+    } else {
+      note('Проверка: по-прежнему удалена', 'still-removed');
+      // Удалена давно и не вернулась — в архив, больше не проверяем.
+      if (!out.archived && out.removedAt && daysBetween(out.removedAt, day) >= ARCHIVE_AFTER_DAYS) {
+        out.archived = day;
+        note(`Перенесена в архив: не вернулась за ${ARCHIVE_AFTER_DAYS} дней`);
+      }
     }
   } else if (s.state === 'removed') {
     out.state = 'active';
     out.removedAt = '';
-    out.history.push({ at: day, text: 'Карточка снова в продаже!' });
+    out.archived = '';
+    note('Карточка снова в продаже!');
+  } else {
+    note(s.status === 'complained' && s.complaintDate
+      ? `Проверка: всё ещё висит после жалобы от ${s.complaintDate.split('-').reverse().join('.')}`
+      : 'Проверка: всё ещё висит', 'still-active');
   }
   if (check.exists && typeof check.photoPercent === 'number') out.photoNow = check.photoPercent;
   return out;
@@ -92,19 +122,21 @@ export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {})
 
 // Нужно ли перепроверять карточку сегодня.
 export function needsRecheck(s, now = new Date()) {
-  if (s.status === 'dismissed') return false;
+  if (s.status === 'dismissed' || s.archived) return false;
   if (s.lastCheckAt === mskDate(now)) return false;
   // Удалённые — раз в 7 дней: вдруг вернутся.
-  if (s.state === 'removed') return daysBetween(s.lastCheckAt, mskDate(now)) >= 7;
+  if (s.state === 'removed') return !s.lastCheckAt || daysBetween(s.lastCheckAt, mskDate(now)) >= 7;
   return true;
 }
 
 // Сводка для верхних плашек и отчёта.
 export function summarize(list, now = new Date()) {
   const today = mskDate(now);
-  const sum = { new: 0, confirmed: 0, complainedActive: 0, removed: 0, foundToday: 0, removedToday: 0, overdue: 0 };
+  const sum = { new: 0, confirmed: 0, complainedActive: 0, removed: 0, foundToday: 0, removedToday: 0, overdue: 0, archived: 0, checkedToday: 0 };
   for (const s of list) {
     if (s.status === 'dismissed') continue;
+    if (s.lastCheckAt === today && s.foundAt !== today) sum.checkedToday++;
+    if (s.archived) { sum.archived++; continue; }
     if (s.foundAt === today) sum.foundToday++;
     if (s.state === 'removed') { sum.removed++; if (s.removedAt === today) sum.removedToday++; continue; }
     if (s.status === 'new') sum.new++;

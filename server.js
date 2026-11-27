@@ -87,6 +87,12 @@ function checkToken(token) {
     p.stdin.end(`${cfg.authSql.trim().replace(/;?\s*$/, ';')}\n`);
   });
 }
+// Ключ приложения на компьютере Марка: заголовок Authorization: Bearer AGENT_TOKEN.
+function agentOk(req) {
+  const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
+  const want = Buffer.from(cfg.agentToken);
+  return cfg.agentToken.length >= 32 && got.length === want.length && timingSafeEqual(got, want);
+}
 const tries = new Map();
 function tooMany(ip) {
   const now = Date.now();
@@ -213,9 +219,7 @@ const server = http.createServer(async (req, res) => {
 
     // API для робота на компьютере Марка: вход по ключу AGENT_TOKEN (заголовок Authorization: Bearer …).
     if (p.startsWith('/api/agent/')) {
-      const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
-      const want = Buffer.from(cfg.agentToken);
-      if (cfg.agentToken.length < 32 || got.length !== want.length || !timingSafeEqual(got, want)) {
+      if (!agentOk(req)) {
         if (tooMany(ip)) return fail(res, 429, 'TOO_MANY', 'Слишком много попыток');
         return fail(res, 401, 'AGENT', 'Неверный ключ робота');
       }
@@ -223,7 +227,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p.startsWith('/api/')) {
-      if (!validSession(req)) return fail(res, 401, 'AUTH', 'Нужен вход через «Менеджмент»');
+      // Вход: сессия из «Менеджмента» или ключ приложения на компьютере Марка (оно показывает ту же страницу).
+      if (!validSession(req) && !agentOk(req)) return fail(res, 401, 'AUTH', 'Нужен вход через «Менеджмент»');
       if (req.method !== 'GET' && !String(req.headers['content-type'] || '').startsWith('application/json')) return fail(res, 415, 'TYPE', 'Нужен JSON');
 
       if (p === '/api/ozon/state' && req.method === 'GET') return send(res, 200, await ozonState());
@@ -265,6 +270,8 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/ozon/export.csv' && req.method === 'GET') {
         const st = url.searchParams.get('view') || 'all';
         let list = Object.values(await readJson(FILES.suspects, {})).filter((s) => s.status !== 'dismissed');
+        if (st === 'archive') list = list.filter((s) => s.archived);
+        else if (st !== 'all') list = list.filter((s) => !s.archived);
         if (st === 'complain') list = list.filter((s) => s.state !== 'removed' && (s.status === 'confirmed' || s.status === 'new'));
         if (st === 'hanging') list = list.filter((s) => s.state !== 'removed' && s.status === 'complained');
         if (st === 'removed') list = list.filter((s) => s.state === 'removed');

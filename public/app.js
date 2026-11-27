@@ -5,10 +5,15 @@ const SKU_RE = /^\d{5,12}$/;
 let state = null;
 let view = 'todo';
 
+// Страница открыта в приложении на компьютере Марка (127.0.0.1:3421): ключ из ссылки ярлыка.
+const KEY = new URLSearchParams(location.search).get('k') || '';
+const PC = Boolean(KEY);
+
 async function api(p, opt = {}) {
-  const res = await fetch(`api/${p}`, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opt });
+  const headers = { 'Content-Type': 'application/json', ...(PC ? { 'x-key': KEY } : {}) };
+  const res = await fetch(`api/${p}`, { credentials: 'same-origin', ...opt, headers });
   const body = res.headers.get('content-type')?.includes('json') ? await res.json() : {};
-  if (!res.ok) throw Object.assign(new Error(body?.error?.message || `Ошибка ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(body?.error?.message || (typeof body?.error === 'string' ? body.error : '') || `Ошибка ${res.status}`), { status: res.status });
   return body;
 }
 function toast(msg) {
@@ -46,7 +51,8 @@ function render() {
     ['Подать жалобу', s.confirmed, 'Копии, по которым жалобы ещё нет', 'complain'],
     ['Висят после жалобы', s.complainedActive, s.overdue ? `из них ${s.overdue} дольше 7 дней` : 'Ozon ещё не удалил', 'hanging', s.overdue > 0],
     ['Удалены', s.removed, s.removedToday ? `сегодня: ${s.removedToday}` : 'После жалоб или сами', 'removed'],
-    ['Найдено сегодня', s.foundToday, 'Новые копии за сегодняшний прогон', 'todo'],
+    ['Найдено сегодня', s.foundToday, s.checkedToday ? `перепроверено сегодня: ${s.checkedToday}` : 'Новые копии за сегодняшний прогон', 'journal'],
+    ['В архиве', s.archived, 'Удалены и не вернулись за 30 дней', 'archive'],
   ].map(([t, n, hint, v, warn]) => `<button class="card${warn ? ' warn' : ''}" data-go="${v}"><b>${n}</b><span>${t}</span><small>${esc(hint)}</small></button>`).join('');
 
   const r = state.run; const last = state.runs[0];
@@ -60,10 +66,12 @@ function render() {
   $('#run-info').innerHTML = info;
   $('#run-now').disabled = !!r.running;
   $('#run-now').hidden = state.runMode === 'pc';
-  $('#pc-hint').hidden = state.runMode !== 'pc';
+  $('#pc-hint').hidden = state.runMode !== 'pc' || PC;
+  $('#pc-box').hidden = !PC;
 
   for (const b of document.querySelectorAll('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
-  $('#csv').href = `api/ozon/export.csv?view=${view === 'todo' || view === 'dismissed' ? 'all' : view}`;
+  const csvView = view === 'todo' || view === 'dismissed' || view === 'journal' ? 'all' : view;
+  $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
   renderList();
   renderSettings();
   renderOriginals();
@@ -71,6 +79,8 @@ function render() {
 
 function inView(x) {
   const removed = x.state === 'removed';
+  if (view === 'archive') return Boolean(x.archived) && x.status !== 'dismissed';
+  if (x.archived && view !== 'all') return false;
   switch (view) {
     case 'todo': return !removed && x.status === 'new';
     case 'complain': return !removed && x.status === 'confirmed';
@@ -81,13 +91,29 @@ function inView(x) {
   }
 }
 
+// Журнал событий: все записи истории по всем копиям, свежие сверху.
+function renderJournal() {
+  const rows = [];
+  for (const x of state.suspects) {
+    if (x.status === 'dismissed') continue;
+    (x.history || []).forEach((h, i) => rows.push({ at: h.to || h.at, i, sku: x.sku, url: x.url, text: h.text }));
+  }
+  rows.sort((a, b) => b.at.localeCompare(a.at) || b.i - a.i);
+  const cls = (t) => (/удалена|заменили|архив/i.test(t) && !/по-прежнему/.test(t) ? 'removed' : /^Найдена/.test(t) ? 'found' : /снова в продаже/i.test(t) ? 'back' : '');
+  $('#list').innerHTML = rows.length
+    ? `<ul class="journal">${rows.slice(0, 500).map((r) => `<li class="${cls(r.text)}"><span>${fmtDate(r.at)}</span><span><a href="${esc(r.url)}" target="_blank" rel="noopener">SKU ${esc(r.sku)}</a></span><span>${esc(r.text)}</span></li>`).join('')}</ul>`
+    : '<p class="empty-list">Событий пока нет.</p>';
+}
+
 function renderList() {
+  if (view === 'journal') return renderJournal();
   const items = state.suspects.filter(inView);
   if (!items.length) { $('#list').innerHTML = '<p class="empty-list">Здесь пусто.</p>'; return; }
   $('#list').innerHTML = items.map((x) => {
     const st = Object.entries(state.statuses).map(([k, v]) => `<option value="${k}"${k === x.status ? ' selected' : ''}>${esc(v)}</option>`).join('');
     const days = x.complaintDate && x.state !== 'removed' ? daysSince(x.complaintDate) : null;
-    const badge = x.state === 'removed' ? `<span class="tag ok">Удалена ${fmtDate(x.removedAt)}</span>`
+    const badge = x.archived ? `<span class="tag ok">В архиве с ${fmtDate(x.archived)}</span>`
+      : x.state === 'removed' ? `<span class="tag ok">Удалена ${fmtDate(x.removedAt)}</span>`
       : days !== null ? `<span class="tag${days > 7 ? ' bad' : ''}">Висит ${days} дн. после жалобы</span>` : '';
     const pair = x.pair || {};
     return `<article class="item" data-sku="${esc(x.sku)}">
@@ -109,6 +135,7 @@ function renderList() {
         <label>№ обращения<input data-f="ticket" value="${esc(x.ticket)}" maxlength="80"></label>
         <label>Заметка<input data-f="note" value="${esc(x.note)}" maxlength="500"></label>
         <button class="ghost" data-copy>Скопировать текст жалобы</button>
+        <button class="ghost" data-archive="${x.archived ? '0' : '1'}">${x.archived ? 'Вернуть из архива' : 'В архив'}</button>
       </div>
     </article>`;
   }).join('');
@@ -144,6 +171,12 @@ document.addEventListener('click', async (e) => {
   }
   const v = e.target.closest('[data-view], [data-go]');
   if (v) { view = v.dataset.view || v.dataset.go; render(); return; }
+  const arch = e.target.closest('[data-archive]');
+  if (arch) {
+    const sku = arch.closest('.item').dataset.sku;
+    try { await api(`ozon/suspects/${sku}`, { method: 'PATCH', body: JSON.stringify({ archived: arch.dataset.archive === '1' }) }); toast(arch.dataset.archive === '1' ? 'Перенесено в архив' : 'Возвращено из архива'); await load(); } catch (err) { toast(err.message); }
+    return;
+  }
   if (e.target.closest('[data-copy]')) {
     const sku = e.target.closest('.item').dataset.sku;
     const x = state.suspects.find((y) => y.sku === sku);
@@ -168,7 +201,7 @@ $('#run-now').addEventListener('click', async () => {
 $('#show-log').addEventListener('click', async () => {
   const l = $('#log');
   if (!l.hidden) { l.hidden = true; return; }
-  const { text } = await api('ozon/log');
+  const { text } = PC ? { text: (await api('pc/status')).log } : await api('ozon/log');
   l.textContent = text || 'Журнал пуст.'; l.hidden = false; l.scrollTop = l.scrollHeight;
 });
 
@@ -194,4 +227,35 @@ $('#add').addEventListener('submit', async (e) => {
   } catch (err) { toast(err.message); }
 });
 
-if (await login()) setInterval(() => { if (state?.run?.running) load().catch(() => {}); }, 20_000);
+// --- Робот на этом компьютере (только в приложении) ---
+let pcFirst = true;
+async function pcRefresh() {
+  const s = await api('pc/status');
+  $('#pc-state').textContent = s.running ? 'Идёт прогон' : 'Робот не работает';
+  $('#pc-run').disabled = s.running;
+  $('#pc-stop').hidden = !s.running;
+  if (!s.hasToken) $('#pc-msg').textContent = 'Не задан ключ робота — переустановите приложение.';
+  if (pcFirst) { $('#pc-sch-on').checked = s.schedule.enabled; $('#pc-sch-time').value = s.schedule.time; pcFirst = false; }
+  const t = s.task || {};
+  $('#pc-sch-info').textContent = t.error ? `Расписание недоступно: ${t.error}` : !t.exists ? 'Расписание выключено.' : `Расписание включено. Следующий запуск: ${t.next || '—'}${t.last ? ` · прошлый: ${t.last}` : ''}`;
+  const l = $('#log');
+  if (!l.hidden) { const end = l.scrollTop + l.clientHeight >= l.scrollHeight - 20; l.textContent = s.log || 'Журнал пуст.'; if (end) l.scrollTop = l.scrollHeight; }
+  return s;
+}
+if (PC) {
+  $('#pc-run').addEventListener('click', async () => { await api('pc/run', { method: 'POST', body: '{}' }); toast('Робот запущен — откроется окно Chrome.'); setTimeout(() => pcRefresh().catch(() => {}), 1500); });
+  $('#pc-stop').addEventListener('click', async () => { if (confirm('Остановить прогон? Уже найденное сохранится.')) { await api('pc/stop', { method: 'POST', body: '{}' }); setTimeout(() => pcRefresh().catch(() => {}), 2000); } });
+  $('#pc-check').addEventListener('click', async () => { $('#pc-msg').textContent = 'Проверяю…'; const r = await api('pc/check', { method: 'POST', body: '{}' }); $('#pc-msg').textContent = r.text; });
+  $('#pc-sch-save').addEventListener('click', async () => {
+    try { await api('pc/schedule', { method: 'POST', body: JSON.stringify({ enabled: $('#pc-sch-on').checked, time: $('#pc-sch-time').value }) }); toast('Расписание сохранено'); await pcRefresh(); } catch (e) { $('#pc-sch-info').textContent = e.message; }
+  });
+}
+
+if (await login()) {
+  if (PC) {
+    let wasRunning = false;
+    const tick = async () => { const s = await pcRefresh(); if (s.running || wasRunning) await load(); wasRunning = s.running; };
+    tick().catch(() => {});
+    setInterval(() => tick().catch(() => {}), 5000);
+  } else setInterval(() => { if (state?.run?.running) load().catch(() => {}); }, 20_000);
+}

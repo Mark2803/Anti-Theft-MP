@@ -25,7 +25,7 @@ details.box[open] > summary { margin-bottom: 12px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .hint { color: var(--muted); font-size: 13px; }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .card { background: #fff; text-align: left; padding: 14px 16px; border-radius: 14px; box-shadow: 0 1px 2px #0000000d; }
 .card b { font-size: 30px; display: block; line-height: 1.1; }
 .card span { font-weight: 700; display: block; }
@@ -85,3 +85,17 @@ details.box[open] > summary { margin-bottom: 12px; }
   .panel, .top { padding-left: 12px; padding-right: 12px; }
 }
 .noimg { aspect-ratio: 3/4; border-radius: 8px; background: #eef2f7; color: var(--muted); font-size: 12px; display: grid; place-items: center; }
+
+.red { background: #ffe3e6; color: var(--red); }
+.pc-box { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.pc-box h3 { font-size: 15px; margin: 0 0 8px; }
+.pc-box .row { align-items: center; margin-bottom: 6px; }
+.pc-box .check { display: flex; gap: 6px; align-items: center; }
+.pc-box .check input { width: auto; }
+.time { width: auto; }
+.journal { list-style: none; padding: 0; margin: 0; }
+.journal li { display: grid; grid-template-columns: 96px 130px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.journal li span:first-child { color: var(--muted); }
+.journal li.removed { color: var(--green); }
+.journal li.found { font-weight: 500; }
+.journal li.back { color: var(--red); font-weight: 500; }

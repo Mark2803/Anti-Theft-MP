@@ -5,11 +5,12 @@ import { mkdirSync } from 'node:fs';
 import { main } from '../src/ozon/scan.js';
 import { remoteRepo } from '../src/ozon/repo.js';
 import { loadConfig, PATHS, HOME } from './config.js';
+import { POWERSHELL } from './schedule.js';
 
 // Звук и мигание, когда нужен человек (проверка «я не робот»).
 function beep() {
   if (process.platform !== 'win32') { process.stdout.write('\x07'); return; }
-  spawn('powershell', ['-NoProfile', '-Command', '1..3 | % { [System.Media.SystemSounds]::Exclamation.Play(); Start-Sleep -Milliseconds 700 }'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+  spawn(POWERSHELL, ['-NoProfile', '-Command', '1..3 | % { [System.Media.SystemSounds]::Exclamation.Play(); Start-Sleep -Milliseconds 700 }'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
 
 const cfg = loadConfig();

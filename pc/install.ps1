@@ -36,6 +36,10 @@ Write-Host "Node.js $ver"
 
 # --- 2. Программа ---
 Step '2/5 Скачиваю «Антивор»'
+# Закрываем открытую страницу «Антивора» (старую версию), иначе ярлык покажет её же. Идущий прогон не трогаем.
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*Antivor*agent.js*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $zip = Join-Path $env:TEMP 'antivor.zip'
 $tmp = Join-Path $env:TEMP 'antivor-unpack'
 Invoke-WebRequest -UseBasicParsing 'https://codeload.github.com/Mark2803/Anti-Theft-MP/zip/refs/heads/main' -OutFile $zip

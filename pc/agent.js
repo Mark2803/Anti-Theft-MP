@@ -1,9 +1,12 @@
-// Приложение «Антивор» на компьютере: маленькая страница управления http://127.0.0.1:3421
-// (открывается ярлыком «Антивор» на рабочем столе). Запуск робота, расписание, журнал.
+// Приложение «Антивор» на компьютере: страница http://127.0.0.1:3421 (открывается ярлыком «Антивор»).
+// Показывает ту же страницу, что и на сайте (найденные копии, статусы, журнал событий, архив,
+// настройки и свои SKU) — данные берутся с сервера по ключу робота. Плюс управление роботом
+// на этом компьютере: запуск, остановка, расписание, журнал прогона.
 // Страница доступна только с этого компьютера и только по ссылке с секретным ключом.
 import http from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,17 +17,20 @@ import { remoteRepo } from '../src/ozon/repo.js';
 
 const PORT = 3421;
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC = path.join(APP, 'public');
+const WIN = process.platform === 'win32';
+const SYS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
 mkdirSync(HOME, { recursive: true });
 const keyFile = path.join(HOME, 'agent.key');
 const KEY = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').trim() : (() => { const k = randomBytes(18).toString('hex'); writeFileSync(keyFile, k); return k; })();
 const URL_UI = `http://127.0.0.1:${PORT}/?k=${KEY}`;
 
 function openBrowser(u) {
-  if (process.platform === 'win32') spawn('cmd', ['/c', 'start', '""', u], { stdio: 'ignore', windowsHide: true, detached: true }).unref();
+  if (WIN) spawn(process.env.ComSpec || path.join(SYS32, 'cmd.exe'), ['/c', 'start', '""', u], { stdio: 'ignore', windowsHide: true, detached: true }).unref();
   else console.log(`Откройте: ${u}`);
 }
 
-function tail(file, bytes = 30_000) {
+function tail(file, bytes = 40_000) {
   try {
     const size = statSync(file).size; const len = Math.min(bytes, size);
     const fd = openSync(file, 'r'); const buf = Buffer.alloc(len); readSync(fd, buf, 0, len, size - len); closeSync(fd);
@@ -34,49 +40,86 @@ function tail(file, bytes = 30_000) {
 
 function startScan() {
   if (scanRunning(PATHS.lock)) return false;
-  const p = spawn(process.execPath, [path.join(APP, 'pc', 'scan-pc.js')], { cwd: APP, detached: true, stdio: 'ignore', windowsHide: true });
-  p.unref();
+  spawn(process.execPath, [path.join(APP, 'pc', 'scan-pc.js')], { cwd: APP, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return true;
 }
 
 function stopScan() {
   const pid = scanRunning(PATHS.lock);
   if (!pid) return false;
-  if (process.platform === 'win32') execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+  if (WIN) execFile(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
   else process.kill(pid);
   return true;
 }
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
-  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
-async function body(req) {
-  let s = ''; for await (const c of req) { s += c; if (s.length > 10_000) break; }
-  try { return JSON.parse(s || '{}'); } catch { return {}; }
+async function rawBody(req, limit = 2 * 1024 * 1024) {
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > limit) throw new Error('Слишком большой запрос'); chunks.push(c); }
+  return Buffer.concat(chunks);
 }
 const keyOk = (k) => { const a = Buffer.from(String(k || '')); const b = Buffer.from(KEY); return a.length === b.length && timingSafeEqual(a, b); };
+
+// Запрос страницы «Антивора» → на сервер, с ключом робота.
+async function proxy(req, res, url, cfg) {
+  const target = `${cfg.server.replace(/\/+$/, '')}${url.pathname}${url.search.replace(/([?&])k=[^&]*&?/, '$1').replace(/[?&]$/, '')}`;
+  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await rawBody(req);
+  try {
+    const r = await fetch(target, {
+      method: req.method,
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': req.headers['content-type'] || 'application/json' },
+      body,
+      signal: AbortSignal.timeout(60_000),
+    });
+    const buf = Buffer.from(await r.arrayBuffer());
+    const headers = { 'Content-Type': r.headers.get('content-type') || 'application/octet-stream', 'Cache-Control': 'no-store' };
+    const cd = r.headers.get('content-disposition'); if (cd) headers['Content-Disposition'] = cd;
+    res.writeHead(r.status, headers);
+    res.end(buf);
+  } catch (e) {
+    send(res, 502, { error: { code: 'NO_SERVER', message: `Нет связи с сервером «Антивора»: ${e.message}` } });
+  }
+}
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 const server = http.createServer(async (req, res) => {
   try {
     // Защита от чужих сайтов в браузере: только адрес 127.0.0.1 и только с ключом.
     if (req.headers.host !== `127.0.0.1:${PORT}`) return send(res, 403, { error: 'host' });
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
-    if (url.pathname === '/') {
-      if (!keyOk(url.searchParams.get('k'))) return send(res, 403, 'Откройте «Антивор» ярлыком на рабочем столе.', 'text/plain; charset=utf-8');
-      return send(res, 200, readFileSync(path.join(APP, 'pc', 'ui.html'), 'utf8'), 'text/html; charset=utf-8');
+    const p = url.pathname;
+
+    if (!p.startsWith('/api/')) {
+      if (p === '/' && !keyOk(url.searchParams.get('k'))) return send(res, 403, 'Откройте «Антивор» ярлыком на рабочем столе.', 'text/plain; charset=utf-8');
+      // Файлы страницы (без секретов): index.html, app.js, style.css.
+      const full = path.join(PUBLIC, path.normalize(decodeURIComponent(p === '/' ? '/index.html' : p)));
+      if (!full.startsWith(PUBLIC + path.sep)) return send(res, 404, 'Не найдено', 'text/plain; charset=utf-8');
+      try { if (!(await stat(full)).isFile()) throw new Error(); } catch { return send(res, 404, 'Не найдено', 'text/plain; charset=utf-8'); }
+      return send(res, 200, await readFile(full), TYPES[path.extname(full)] || 'application/octet-stream');
     }
-    if (!url.pathname.startsWith('/api/') || !keyOk(req.headers['x-key'])) return send(res, 403, { error: 'key' });
-    if (req.method !== 'GET' && !String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'json' });
+
+    if (!keyOk(req.headers['x-key'] || url.searchParams.get('k'))) return send(res, 403, { error: { code: 'KEY', message: 'Откройте «Антивор» ярлыком на рабочем столе.' } });
+    if (req.method !== 'GET' && !String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'Нужен JSON' });
     const cfg = loadConfig();
 
-    if (url.pathname === '/api/status') {
-      return send(res, 200, { running: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.log), schedule: cfg.schedule, task: await scheduleInfo(), server: cfg.server, browser: cfg.browser, hasToken: Boolean(cfg.token) });
+    // Данные «Антивора» — с сервера.
+    if (p.startsWith('/api/ozon/') || p.startsWith('/api/wb/')) {
+      if (!cfg.token) return send(res, 401, { error: { code: 'NO_TOKEN', message: 'Не задан ключ робота — переустановите приложение.' } });
+      return proxy(req, res, url, cfg);
     }
-    if (url.pathname === '/api/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
-    if (url.pathname === '/api/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
-    if (url.pathname === '/api/schedule' && req.method === 'POST') {
-      const b = await body(req);
+
+    // Робот на этом компьютере.
+    if (p === '/api/pc/status') {
+      return send(res, 200, { running: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.log), schedule: cfg.schedule, task: await scheduleInfo(), hasToken: Boolean(cfg.token) });
+    }
+    if (p === '/api/pc/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
+    if (p === '/api/pc/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
+    if (p === '/api/pc/schedule' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
       const time = String(b.time || cfg.schedule.time);
       try {
         if (b.enabled) await setSchedule(time); else await removeSchedule();
@@ -85,13 +128,13 @@ const server = http.createServer(async (req, res) => {
       saveConfig(cfg);
       return send(res, 200, { ok: true, task: await scheduleInfo() });
     }
-    if (url.pathname === '/api/check' && req.method === 'POST') {
+    if (p === '/api/pc/check' && req.method === 'POST') {
       try {
         const d = await remoteRepo(cfg.server, cfg.token).bundle();
         return send(res, 200, { ok: true, text: `Связь с сервером есть. Своих SKU: ${d.settings.mySkus.length}, запросов: ${d.settings.queries.length}, найденных копий: ${Object.keys(d.suspects).length}.` });
       } catch (e) { return send(res, 200, { ok: false, text: e.message }); }
     }
-    return send(res, 404, { error: 'not found' });
+    return send(res, 404, { error: 'Не найдено' });
   } catch (e) { console.error(e); return send(res, 500, { error: e.message }); }
 });
 
@@ -100,8 +143,8 @@ server.on('error', (e) => {
   console.error(e); process.exit(1);
 });
 server.listen(PORT, '127.0.0.1', () => {
-  console.log('«Антивор» работает. Страница управления открыта в браузере.');
+  console.log('«Антивор» работает. Страница открыта в браузере.');
   console.log('Это окно можно свернуть. Если его закрыть, расписание и начатый прогон продолжат работать,');
-  console.log('а страницу управления можно снова открыть ярлыком «Антивор».');
+  console.log('а страницу можно снова открыть ярлыком «Антивор».');
   openBrowser(URL_UI);
 });
