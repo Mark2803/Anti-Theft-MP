@@ -51,11 +51,13 @@ export class OzonClient {
       launch.proxy = { server: `${u.protocol}//${u.host}`, username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) };
     }
     this.browser = await chromium.launch(launch);
+    // Обычная строка браузера с той же версией, что у настоящего Chrome (без «HeadlessChrome»).
+    const major = String(this.browser.version()).split('.')[0] || '142';
     this.context = await this.browser.newContext({
       locale: 'ru-RU',
       timezoneId: 'Europe/Moscow',
       viewport: { width: 1366, height: 860 },
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
+      userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
       extraHTTPHeaders: { 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.5' },
     });
     await this.context.addInitScript(() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); });

@@ -38,7 +38,27 @@ fi
 echo "Ставлю библиотеки: $PKGS"
 apt-get update || echo "(часть хранилищ не обновилась — продолжаю, нужные пакеты есть в основных хранилищах Ubuntu)"
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PKGS
-$R npx --yes playwright install chromium
+
+# Сам браузер. Хранилище Playwright (cdn.playwright.dev) с этого сервера не открывается,
+# поэтому сначала ставим обычный Google Chrome из хранилища Google, и только если не вышло —
+# пробуем скачать Chromium от Playwright.
+CHROME_BIN=""
+if command -v google-chrome-stable >/dev/null; then
+  CHROME_BIN=$(command -v google-chrome-stable)
+  echo "Google Chrome уже установлен: $($CHROME_BIN --version)"
+else
+  echo "Скачиваю Google Chrome с dl.google.com…"
+  if curl -fL --connect-timeout 20 --max-time 600 -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb && CHROME_BIN=$(command -v google-chrome-stable || true)
+    rm -f /tmp/google-chrome.deb
+  fi
+fi
+if [ -n "$CHROME_BIN" ]; then
+  echo "Робот будет работать через $($CHROME_BIN --version)"
+else
+  echo "Google Chrome поставить не удалось — пробую Chromium от Playwright…"
+  $R npx --yes playwright install chromium
+fi
 
 step "4/7 Настройки .env"
 if [ ! -f .env ]; then
@@ -56,6 +76,12 @@ if [ ! -f .env ]; then
   echo ".env создан (секрет сгенерирован, база — как у сайта)."
 else
   echo ".env уже есть — не трогаю."
+fi
+# Путь к Chrome — в .env (меняем только эту строку).
+if [ -n "$CHROME_BIN" ]; then
+  CHROME_BIN="$CHROME_BIN" awk '/^CHROME_PATH=/ { print "CHROME_PATH=" ENVIRON["CHROME_BIN"]; f=1; next } { print } END { if (!f) print "CHROME_PATH=" ENVIRON["CHROME_BIN"] }' .env > .env.new
+  mv .env.new .env && chown $U:$U .env && chmod 600 .env
+  echo "CHROME_PATH=$CHROME_BIN записан в .env"
 fi
 
 step "5/7 Автотесты"
