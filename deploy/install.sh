@@ -25,7 +25,13 @@ $R npm install --omit=dev --no-audit --no-fund
 
 step "3/7 Браузер Chromium для робота"
 # Системные библиотеки для Chromium (нужен root), затем сам браузер — для пользователя сайта.
-npx --yes playwright install-deps chromium
+# Список пакетов берём у Playwright, а ставим сами: если какое-то стороннее хранилище
+# (например, пакеты PHP) временно отдаёт битый список, «apt-get update» падает,
+# и стандартный установщик Playwright останавливается целиком. Нам это хранилище не нужно.
+PKGS=$(npx --yes playwright install-deps --dry-run chromium 2>/dev/null | grep -o 'apt-get install -y --no-install-recommends .*' | sed 's/apt-get install -y --no-install-recommends //; s/"$//')
+if [ -z "$PKGS" ]; then echo "Не удалось получить список библиотек для Chromium"; exit 1; fi
+apt-get update || echo "(часть хранилищ не обновилась — продолжаю, нужные пакеты есть в основных хранилищах Ubuntu)"
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PKGS
 $R npx --yes playwright install chromium
 
 step "4/7 Настройки .env"
