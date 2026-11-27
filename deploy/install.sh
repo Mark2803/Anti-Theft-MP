@@ -28,8 +28,14 @@ step "3/7 Браузер Chromium для робота"
 # Список пакетов берём у Playwright, а ставим сами: если какое-то стороннее хранилище
 # (например, пакеты PHP) временно отдаёт битый список, «apt-get update» падает,
 # и стандартный установщик Playwright останавливается целиком. Нам это хранилище не нужно.
-PKGS=$(npx --yes playwright install-deps --dry-run chromium 2>/dev/null | grep -o 'apt-get install -y --no-install-recommends .*' | sed 's/apt-get install -y --no-install-recommends //; s/"$//')
-if [ -z "$PKGS" ]; then echo "Не удалось получить список библиотек для Chromium"; exit 1; fi
+DRY=$(npx --yes playwright install-deps --dry-run chromium 2>&1 || true)
+PKGS=$(printf '%s\n' "$DRY" | grep -o 'apt-get install -y --no-install-recommends [^"]*' | head -1 | sed 's/apt-get install -y --no-install-recommends //' || true)
+if [ -z "$PKGS" ]; then
+  echo "Playwright не выдал список библиотек (ответ: $(printf '%s' "$DRY" | head -c 300))"
+  echo "Беру готовый список для Ubuntu 24.04."
+  PKGS="libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 fonts-noto-color-emoji fonts-liberation fonts-freefont-ttf libfontconfig1 libfreetype6 xfonts-cyrillic"
+fi
+echo "Ставлю библиотеки: $PKGS"
 apt-get update || echo "(часть хранилищ не обновилась — продолжаю, нужные пакеты есть в основных хранилищах Ubuntu)"
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PKGS
 $R npx --yes playwright install chromium
