@@ -113,3 +113,10 @@ details.box[open] > summary { margin-bottom: 12px; }
 .rv-results li { font-size: 13px; padding: 3px 9px; border-radius: 99px; background: #dff6e8; color: var(--green); }
 .rv-results li.not { background: #ffe3e6; color: var(--red); }
 @media (max-width: 860px) { .review-grid { grid-template-columns: 1fr; } }
+.shops { width: 100%; border-collapse: collapse; font-size: 14px; }
+.shops th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.shops td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.shops td .row { gap: 6px; }
+.shops button { padding: 5px 10px; font-size: 13px; }
+.tag.thief { background: #ffe3e6; color: var(--red); }
+.tag.okshop { background: #eef2f7; color: var(--muted); }

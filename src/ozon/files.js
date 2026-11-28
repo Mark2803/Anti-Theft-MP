@@ -10,6 +10,7 @@ export const FILES = {
   suspects: path.join(DIR, 'suspects.json'),
   originals: path.join(DIR, 'originals.json'),
   seen: path.join(DIR, 'seen.json'),
+  sellers: path.join(DIR, 'sellers.json'),
   runs: path.join(DIR, 'runs.json'),
   run: path.join(DIR, 'run.json'),
   lock: path.join(DIR, 'scan.lock'),

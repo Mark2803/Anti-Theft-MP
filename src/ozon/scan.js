@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mskDate, daysBetween } from '../common/env.js';
 import { imageHashes, bestImageMatch, textSimilarity, titleSimilarity } from '../common/similarity.js';
-import { newSuspect, needsRecheck } from '../common/lifecycle.js';
+import { newSuspect, needsRecheck, sellersSummary } from '../common/lifecycle.js';
 import { extractProducts, extractProduct } from './parse.js';
 import { normalizeSettings, pagesForDay, isMySeller } from './settings.js';
 import { OzonClient, BlockedError } from './client.js';
@@ -45,9 +45,9 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
   let client = null;
   let step = '';
   // Этап (1–4) и примерная оценка, сколько страниц Ozon откроет прогон, — для «осталось ≈ N мин».
-  let stage = { n: 0, of: 4, name: 'Подготовка', done: 0, total: 0 };
+  let stage = { n: 0, of: 5, name: 'Подготовка', done: 0, total: 0 };
   let est = 0;
-  const setStage = (n, name, total) => { stage = { n, of: 4, name, done: 0, total }; };
+  const setStage = (n, name, total) => { stage = { n, of: 5, name, done: 0, total }; };
   // Состояние прогона и журнал — в хранилище (на сервер) не чаще раза в 5 секунд.
   const progress = async (s, force = false) => {
     step = s ?? step;
@@ -68,6 +68,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const originals = data.originals || {};
     const suspects = data.suspects || {};
     const seen = data.seen || {};
+    const sellersData = data.sellers || {};
     const { top: topP, deep: deepP } = pagesForDay(settings, new Date());
     const rechecks = Object.values(suspects).filter((x) => needsRecheck(x, new Date())).length;
     est = settings.mySkus.length * (settings.similarBlocks ? 3 : 1) + rechecks
@@ -93,7 +94,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     for (const [k, sku] of settings.mySkus.entries()) {
       stage.done = k;
       await progress(`Свои карточки: ${sku}`);
-      const pages = await client.pageWithNext(`/product/${sku}/`, settings.similarBlocks ? 2 : 0);
+      const { pages } = await client.productPages(sku, settings.similarBlocks ? 2 : 0);
       const p = extractProduct(pages, sku);
       if (!p.exists) { notes.push(`Свою карточку ${sku} не удалось прочитать`); log(`! Своя карточка ${sku} не прочиталась`); continue; }
       const old = originals[sku] || { images: [] };
@@ -145,7 +146,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       await progress(`Перепроверка: ${s.sku}`);
       let check;
       try {
-        const pages = await client.pageWithNext(`/product/${s.sku}/`, 0);
+        const { pages } = await client.productPages(s.sku, 0);
         const p = pages[0]?.notFound ? { exists: false } : extractProduct(pages, s.sku);
         check = { exists: p.exists };
         if (p.exists) {
@@ -167,21 +168,44 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const cands = new Map();
     const add = (x, source) => {
       if (mine.has(x.sku) || suspects[x.sku]) return;
-      const c = cands.get(x.sku) || { sku: x.sku, title: x.title, images: x.images, sources: new Set() };
+      const c = cands.get(x.sku) || { sku: x.sku, title: x.title, images: x.images, path: x.path || '', sources: new Set() };
       if (!c.images.length && x.images.length) c.images = x.images;
+      if (!c.path && x.path) c.path = x.path;
       c.sources.add(source);
       cands.set(x.sku, c);
     };
+    // Магазины нарушителей (идея Марка 28.11.2026): копии обычно продаёт небольшое число магазинов.
+    // Магазин, где Марк подтвердил копию (или отметил нарушителем), проверяется целиком —
+    // все его товары, — и потом раз в неделю, чтобы ловить новые копии.
+    const shops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.thief && x.due && !mySlugs.includes(x.slug));
+    setStage(3, 'Магазины нарушителей', shops.length);
+    est += shops.length * 3;
+    const shopOf = new Map(); // sku → slug магазина-нарушителя
+    for (const [k, shop] of shops.entries()) {
+      stage.done = k;
+      let count = 0;
+      for (let n = 1; n <= settings.shopMaxPages; n++) {
+        await progress(`Магазин «${shop.name}», страница ${n}`);
+        const j = await client.pageJson(`/seller/${shop.slug}/${n > 1 ? `?page=${n}` : ''}`);
+        const found = j.notFound ? [] : extractProducts(j);
+        if (n === 1 && !found.length) log(`  магазин ${shop.slug}: товаров на странице не нашёл (виджеты: ${Object.keys(j.widgetStates || {}).slice(0, 12).join(', ') || 'нет'})`);
+        for (const x of found) { if (!shopOf.has(x.sku)) count++; shopOf.set(x.sku, shop.slug); add(x, `магазин «${shop.name}»`); }
+        if (found.length < 5) break;
+      }
+      log(`Магазин нарушителя «${shop.name}»: товаров ${count}`);
+      await repo.saveSeller(shop.slug, { name: shop.name, lastScan: mskDate(now), scanned: count, rescan: false });
+    }
+
     // Главный способ — поиск по фото: каждое из первых N фото каждой своей карточки.
     const photoJobs = settings.photoSearch ? origList.flatMap((o) => o.images.slice(0, settings.photoPerSku).map((img, k) => ({ o, img, k }))) : [];
-    setStage(3, 'Поиск похожих по фото', photoJobs.length);
+    setStage(4, 'Поиск похожих по фото', photoJobs.length);
     let photoOk = true;
     for (const [k, job] of photoJobs.entries()) {
       if (!photoOk) break;
       stage.done = k;
       await progress(`Поиск по фото: ${job.o.sku}, фото ${job.k + 1}`);
       try {
-        const found = await client.photoSearch(await client.imageBytes(job.img.url));
+        const found = await client.photoSearch(await client.imageBytes(job.img.url), job.img.url);
         if (!found) { photoOk = false; notes.push('Поиск по фото Ozon не сработал — подробности в журнале'); log('! Поиск по фото не сработал — подробности выше, остальные способы продолжаю'); break; }
         found.forEach((x) => add(x, 'по фото'));
         log(`Поиск по фото (${job.o.sku}, фото ${job.k + 1}): ${found.length} товаров`);
@@ -193,7 +217,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
 
     for (const x of similarPool.values()) add(x, 'похожие');
     log(`«Похожие товары» на своих карточках: ${similarPool.size}`);
-    setStage(3, 'Поиск по запросам', settings.searchByQueries ? settings.queries.length : 0);
+    setStage(4, 'Поиск по запросам', settings.searchByQueries ? settings.queries.length : 0);
 
     const { top, deep, dayIndex } = pagesForDay(settings, now);
     if (settings.searchByQueries) log(`Выдача: страницы ${top.join(', ')}${deep.length ? ` + глубокая порция ${deep[0]}–${deep.at(-1)} (день ${dayIndex + 1} из ${settings.cycleDays})` : ''}`);
@@ -215,7 +239,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       return !(s && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
     });
     stats.candidates = todo.length;
-    setStage(4, 'Подробная проверка кандидатов', todo.length);
+    setStage(5, 'Подробная проверка кандидатов', todo.length);
     est = (client?.pages || 0) + Math.ceil(todo.length * 0.35) * 2 + 2;
     log(`Кандидатов: ${cands.size}, новых для проверки: ${todo.length}`);
     const origTitles = origList.map((o) => o.title);
@@ -226,16 +250,17 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     for (const [i, c] of todo.entries()) {
       stage.done = i;
       await progress(`Проверка ${i + 1} из ${todo.length}`);
-      const strongSource = c.sources.has('похожие') || c.sources.has('по фото');
+      const strongSource = c.sources.has('похожие') || c.sources.has('по фото') || [...c.sources].some((x) => x.startsWith('магазин'));
       const tile = await hashAll(c.images, 4);
       const quick = tile.length ? bestImageMatch(allMine, tile)?.percent ?? 0 : 0;
       const titleSim = Math.max(0, ...origTitles.map((t) => titleSimilarity(t, c.title)));
       if (quick < settings.minPhoto - 15 && titleSim < 50 && !(strongSource && quick >= settings.minPhoto - 30)) { markSeen(c); continue; }
 
       stats.detailed++;
-      const pages = await client.pageWithNext(`/product/${c.sku}/`, 1);
+      const { pages, path: realPath } = await client.productPages(c.sku, 1, c.path);
       if (pages[0]?.notFound) { markSeen(c); continue; }
       const p = extractProduct(pages, c.sku);
+      p.link = realPath;
       if (!p.exists || isMySeller(settings, p, mySlugs)) { markSeen(c); continue; }
       const hashed = await hashAll(p.images, 12);
       const v = judge(p, hashed);

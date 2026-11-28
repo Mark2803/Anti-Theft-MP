@@ -17,6 +17,7 @@ export function localRepo() {
         originals: await readJson(FILES.originals, {}),
         suspects: await readJson(FILES.suspects, {}),
         seen: await readJson(FILES.seen, {}),
+        sellers: await readJson(FILES.sellers, {}),
       };
     },
     async saveOriginals(originals) { await update(FILES.originals, {}, (cur) => ({ ...cur, ...originals })); },
@@ -26,6 +27,7 @@ export function localRepo() {
     },
     async addSuspect(s) { await update(FILES.suspects, {}, (cur) => { if (!cur[s.sku]) cur[s.sku] = s; }); },
     async saveSeen(seen) { await update(FILES.seen, {}, (cur) => ({ ...cur, ...seen })); },
+    async saveSeller(slug, patch) { await update(FILES.sellers, {}, (cur) => { cur[slug] = { ...(cur[slug] || {}), ...patch }; }); },
     async addRun(run) { await update(FILES.runs, [], (runs) => [run, ...runs].slice(0, 90)); },
     async progress(p, logText = '', resetLog = false) {
       writeFileSync(FILES.run, JSON.stringify({ ...p, at: Date.now() }));
@@ -66,6 +68,7 @@ export function remoteRepo(base, token) {
     recheck: async (sku, check, minPhoto) => (await call('recheck', 'POST', { sku, check, minPhoto })).suspect,
     addSuspect: (suspect) => call('suspects', 'POST', { suspect }),
     saveSeen: (seen) => call('seen', 'POST', { seen }),
+    saveSeller: (slug, patch) => call('sellers', 'POST', { slug, patch }),
     addRun: (run) => call('runs', 'POST', { run }),
     progress: (p, logText = '', resetLog = false) => call('progress', 'POST', { progress: p, log: logText, reset: resetLog }),
   };

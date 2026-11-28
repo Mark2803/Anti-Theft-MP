@@ -166,3 +166,35 @@ test('журнал проверок склеивается, удалённая �
   s = applyUserEdit(s, { archived: true }, d('2027-01-21'));
   assert.equal(s.archived, '2027-01-21');
 });
+
+test('магазины нарушителей: сводка, нарушитель после подтверждения, повторная проверка раз в неделю', async () => {
+  const { sellersSummary, sellerSlug } = await import('../src/common/lifecycle.js');
+  assert.equal(sellerSlug('https://www.ozon.ru/seller/vor-3-12345/?x=1'), 'vor-3-12345');
+  const d = new Date('2026-12-10T09:00:00Z');
+  const sus = [
+    { sku: '1', seller: 'Вор', sellerUrl: 'https://www.ozon.ru/seller/vor/', status: 'new', state: 'active' },
+    { sku: '2', seller: 'Вор', sellerUrl: 'https://www.ozon.ru/seller/vor/', status: 'confirmed', state: 'active' },
+    { sku: '3', seller: 'Чистый', sellerUrl: 'https://www.ozon.ru/seller/clean/', status: 'new', state: 'active' },
+    { sku: '4', seller: 'Отмечен', sellerUrl: 'https://www.ozon.ru/seller/okshop/', status: 'confirmed', state: 'active' },
+  ];
+  let list = sellersSummary(sus, { okshop: { status: 'ok' } }, d);
+  const by = Object.fromEntries(list.map((x) => [x.slug, x]));
+  assert.equal(by.vor.thief, true); assert.equal(by.vor.due, true); assert.equal(by.vor.toCheck, 1);
+  assert.equal(by.clean.thief, false);
+  assert.equal(by.okshop.thief, false, '«не нарушитель» от Марка важнее');
+  list = sellersSummary(sus, { vor: { lastScan: '2026-12-08' } }, d);
+  assert.equal(list.find((x) => x.slug === 'vor').due, false, 'проверен 2 дня назад');
+  list = sellersSummary(sus, { vor: { lastScan: '2026-12-01' } }, d);
+  assert.equal(list.find((x) => x.slug === 'vor').due, true, 'прошла неделя');
+  list = sellersSummary(sus, { vor: { lastScan: '2026-12-09', rescan: true }, manual: { status: 'thief', name: 'Ручной' } }, d);
+  assert.equal(list.find((x) => x.slug === 'vor').due, true, 'Марк попросил проверить заново');
+  assert.equal(list.find((x) => x.slug === 'manual').thief, true);
+});
+
+test('ссылка на карточку из выдачи и признак страницы карточки', async () => {
+  const { isProductPage } = await import('../src/ozon/parse.js');
+  const p = extractProducts({ widgetStates: { 'searchResultsV2-1': JSON.stringify({ items: [{ action: { link: '/product/smola-gaba-5130458333/?at=abc' } }] }) } });
+  assert.equal(p[0].path, '/product/smola-gaba-5130458333/');
+  assert.equal(isProductPage({ widgetStates: { 'searchResultsV2-1': '{}' } }), false);
+  assert.equal(isProductPage({ widgetStates: { 'webGallery-1': '{}' } }), true);
+});

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { ROOT, mskDate } from './src/common/env.js';
 import { pgEnv } from './src/common/pg-env.js';
 import { readJson, update } from './src/common/store.js';
-import { applyUserEdit, summarize, complaintText, STATUSES, newSuspect } from './src/common/lifecycle.js';
+import { applyUserEdit, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
 import { localRepo } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
@@ -132,7 +132,8 @@ async function ozonState() {
   const order = { new: 0, confirmed: 1, complained: 2, dismissed: 3 };
   suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
   for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
-  return { today: mskDate(), runMode: cfg.runMode, settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
+  return { today: mskDate(), runMode: cfg.runMode, sellers, settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
@@ -175,6 +176,9 @@ async function agentApi(req, res, op) {
     case 'seen':
       if (!isObj(b.seen)) return fail(res, 400, 'BAD', 'Нет данных');
       await repo.saveSeen(b.seen); return send(res, 200, { ok: true });
+    case 'sellers':
+      if (!/^[a-z0-9_.-]{1,120}$/i.test(String(b.slug)) || !isObj(b.patch)) return fail(res, 400, 'BAD', 'Нет данных');
+      await repo.saveSeller(String(b.slug).toLowerCase(), b.patch); return send(res, 200, { ok: true });
     case 'runs':
       if (!isObj(b.run)) return fail(res, 400, 'BAD', 'Нет данных');
       await repo.addRun(b.run); return send(res, 200, { ok: true });
@@ -246,6 +250,18 @@ const server = http.createServer(async (req, res) => {
         let found = false;
         await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // Магазин: отметить нарушителем / не нарушителем / проверить целиком в следующий прогон.
+      const ms = p.match(/^\/api\/ozon\/sellers\/([a-z0-9_.-]{1,120})$/i);
+      if (ms && req.method === 'PATCH') {
+        const b = await readBody(req);
+        const patch = {};
+        if (b.status !== undefined) { if (!['thief', 'ok', ''].includes(b.status)) return fail(res, 400, 'BAD', 'Неизвестный статус'); patch.status = b.status; }
+        if (b.rescan !== undefined) patch.rescan = Boolean(b.rescan);
+        if (b.name !== undefined) patch.name = String(b.name).slice(0, 120);
+        await repo.saveSeller(ms[1].toLowerCase(), patch);
+        return send(res, 200, { ok: true });
       }
 
       // Добавить копию вручную (нашли сами): робот будет её перепроверять.

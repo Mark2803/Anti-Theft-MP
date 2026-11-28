@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = {
   photoSearch: true,    // искать через «поиск по фото» Ozon — главный способ
   photoPerSku: 3,       // сколько фото каждой своей карточки загружать в поиск по фото (обложка + слайды)
   searchByQueries: true, // дополнительно искать по поисковым запросам (названиям)
+  shopMaxPages: 15,     // сколько страниц магазина нарушителя просматривать при полной проверке
   similarBlocks: true,  // смотреть «Похожие товары» на своих карточках
   minPhoto: 60,         // с какого совпадения фото (%) считать кандидатом
   minText: 40,          // с какого совпадения описания (%) считать кандидатом
@@ -48,6 +49,7 @@ export function normalizeSettings(input = {}) {
     photoSearch: input.photoSearch === undefined ? d.photoSearch : Boolean(input.photoSearch),
     photoPerSku: clampInt(input.photoPerSku, 1, 10, d.photoPerSku),
     searchByQueries: input.searchByQueries === undefined ? d.searchByQueries : Boolean(input.searchByQueries),
+    shopMaxPages: clampInt(input.shopMaxPages, 1, 60, d.shopMaxPages),
     similarBlocks: input.similarBlocks === undefined ? d.similarBlocks : Boolean(input.similarBlocks),
     minPhoto: clampInt(input.minPhoto, 30, 100, d.minPhoto),
     minText: clampInt(input.minText, 10, 100, d.minText),

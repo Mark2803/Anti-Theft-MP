@@ -80,7 +80,7 @@ function render() {
   $('#pc-box').hidden = !PC;
 
   for (const b of document.querySelectorAll('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
-  const csvView = view === 'todo' || view === 'dismissed' || view === 'journal' ? 'all' : view;
+  const csvView = ['todo', 'dismissed', 'journal', 'shops'].includes(view) ? 'all' : view;
   $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
   renderList();
   renderSettings();
@@ -115,8 +115,28 @@ function renderJournal() {
     : '<p class="empty-list">Событий пока нет.</p>';
 }
 
+// Магазины: продавцы найденных копий; нарушители проверяются роботом целиком раз в неделю.
+function renderShops() {
+  const list = state.sellers || [];
+  if (!list.length) { $('#list').innerHTML = '<p class="empty-list">Магазинов пока нет — они появятся, когда робот найдёт копии.</p>'; return; }
+  $('#list').innerHTML = `<p class="hint">Магазин становится нарушителем, когда вы подтверждаете хотя бы одну его копию. Робот проверяет такой магазин целиком — все товары — и потом раз в неделю.</p>
+  <table class="shops"><thead><tr><th>Магазин</th><th>Статус</th><th>Копии</th><th>Проверен целиком</th><th></th></tr></thead><tbody>
+  ${list.map((m) => `<tr data-slug="${esc(m.slug)}">
+    <td><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a><div class="hint">${esc(m.slug)}</div></td>
+    <td>${m.thief ? '<span class="tag thief">Нарушитель</span>' : m.status === 'ok' ? '<span class="tag okshop">Не нарушитель</span>' : '<span class="tag">Под подозрением</span>'}</td>
+    <td>всего ${m.total}${m.toCheck ? ` · проверить ${m.toCheck}` : ''}${m.confirmed ? ` · без жалобы ${m.confirmed}` : ''}${m.complained ? ` · жалоба ${m.complained}` : ''}${m.removed ? ` · удалено ${m.removed}` : ''}${m.dismissed ? ` · не копии ${m.dismissed}` : ''}</td>
+    <td>${m.lastScan ? `${fmtDate(m.lastScan)}, товаров ${m.scanned}` : '—'}${m.thief && m.due ? '<div class="hint">в следующий прогон</div>' : ''}</td>
+    <td><div class="row">
+      ${m.thief ? '' : '<button class="ghost" data-shop="thief">Нарушитель</button>'}
+      ${m.status !== 'ok' ? '<button class="ghost" data-shop="ok">Не нарушитель</button>' : '<button class="ghost" data-shop="">Снять отметку</button>'}
+      ${m.thief && !m.due ? '<button class="ghost" data-shop="rescan">Проверить заново</button>' : ''}
+    </div></td></tr>`).join('')}
+  </tbody></table>`;
+}
+
 function renderList() {
   if (view === 'journal') return renderJournal();
+  if (view === 'shops') return renderShops();
   const items = state.suspects.filter(inView);
   if (!items.length) { $('#list').innerHTML = '<p class="empty-list">Здесь пусто.</p>'; return; }
   $('#list').innerHTML = items.map((x) => {
@@ -182,6 +202,17 @@ document.addEventListener('click', async (e) => {
   }
   const v = e.target.closest('[data-view], [data-go]');
   if (v) { view = v.dataset.view || v.dataset.go; render(); return; }
+  const shop = e.target.closest('[data-shop]');
+  if (shop) {
+    const slug = shop.closest('tr').dataset.slug;
+    const v = shop.dataset.shop;
+    try {
+      await api(`ozon/sellers/${slug}`, { method: 'PATCH', body: JSON.stringify(v === 'rescan' ? { rescan: true } : { status: v }) });
+      toast(v === 'rescan' ? 'Магазин проверится целиком в следующий прогон' : 'Сохранено');
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const arch = e.target.closest('[data-archive]');
   if (arch) {
     const sku = arch.closest('.item').dataset.sku;
@@ -278,7 +309,7 @@ async function rvRefresh() {
 if (PC) {
   $('#review-box').hidden = false;
   $('#rv-fill').addEventListener('click', () => {
-    const list = view === 'journal' ? [] : state.suspects.filter(inView).map((x) => x.sku);
+    const list = view === 'journal' || view === 'shops' ? [] : state.suspects.filter(inView).map((x) => x.sku);
     $('#rv-skus').value = list.join('\n');
     toast(list.length ? `Взято SKU: ${list.length}` : 'В этом разделе списка нет — откройте «Проверить» или «Подать жалобу»');
   });

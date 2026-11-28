@@ -131,7 +131,18 @@ export class Review {
 
   async show() {
     const sku = this.state.queue[this.state.i];
-    await this.page.goto(`https://www.ozon.ru/product/${sku}/`, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+    // Настоящая ссылка на карточку, если известна; короткую /product/SKU/ Ozon перекидывает в поиск —
+    // тогда находим карточку в выдаче и открываем её.
+    const known = this.info[sku]?.url;
+    const start = known && !known.endsWith(`/product/${sku}/`) ? known : `https://www.ozon.ru/product/${sku}/`;
+    await this.page.goto(start, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+    const onCard = () => /\/product\//.test(new URL(this.page.url()).pathname) && this.page.url().includes(sku);
+    if (!onCard()) {
+      await sleep(1500);
+      const href = await this.page.evaluate((s) => [...document.querySelectorAll('a[href*="/product/"]')].map((a) => a.getAttribute('href'))
+        .find((h) => new RegExp(`[-/]${s}/?(\\?|$)`).test(h.split('?')[0] + (h.includes('?') ? '?' : ''))), sku).catch(() => null);
+      if (href) await this.page.goto(new URL(href, 'https://www.ozon.ru').href, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+    }
     await this.overlay();
     // Ozon дорисовывает страницу — повторим полосу, если её стёрли.
     setTimeout(() => this.overlay(), 1500);

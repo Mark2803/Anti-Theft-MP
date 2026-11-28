@@ -19,7 +19,7 @@ export function newSuspect({ sku, now = new Date(), source, match, product, orig
   const day = mskDate(now);
   return {
     sku: String(sku),
-    url: `https://www.ozon.ru/product/${sku}/`,
+    url: product.link ? `https://www.ozon.ru${product.link}` : `https://www.ozon.ru/product/${sku}/`,
     title: product.title || '',
     seller: product.seller || '',
     sellerUrl: product.sellerUrl || '',
@@ -160,4 +160,44 @@ export function complaintText(s, shopName = 'Чайный Мастер') {
     `Права на фото и тексты принадлежат продавцу «${shopName}», исходные файлы готовы предоставить.`,
   ];
   return parts.filter(Boolean).join('\n');
+}
+
+// --- Магазины нарушителей ---
+// Адрес магазина: …/seller/<slug>/ → slug.
+export function sellerSlug(url) {
+  const m = String(url || '').match(/\/seller\/([^/?#]+)/);
+  return m ? m[1].toLowerCase() : '';
+}
+
+// Через сколько дней магазин нарушителя проверяется целиком снова (новые копии).
+export const SHOP_RESCAN_DAYS = 7;
+
+// Сводка по магазинам: копии каждого продавца и статус.
+// Нарушитель — если Марк так отметил или подтвердил хотя бы одну копию (если не отметил «не нарушитель»).
+export function sellersSummary(suspects, sellers = {}, now = new Date()) {
+  const map = new Map();
+  for (const x of suspects) {
+    const slug = sellerSlug(x.sellerUrl);
+    if (!slug) continue;
+    const m = map.get(slug) || { slug, name: x.seller || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0 };
+    if (x.status === 'dismissed') m.dismissed++;
+    else {
+      m.total++;
+      if (x.state === 'removed') m.removed++;
+      else if (x.status === 'new') m.toCheck++;
+      else if (x.status === 'confirmed') m.confirmed++;
+      else if (x.status === 'complained') m.complained++;
+    }
+    map.set(slug, m);
+  }
+  for (const [slug, s] of Object.entries(sellers)) {
+    if (!map.has(slug)) map.set(slug, { slug, name: s.name || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0 });
+  }
+  const today = mskDate(now);
+  return [...map.values()].map((m) => {
+    const s = sellers[m.slug] || {};
+    const thief = s.status === 'thief' || (s.status !== 'ok' && m.confirmed + m.complained + m.removed > 0);
+    const due = thief && (s.rescan || !s.lastScan || daysBetween(s.lastScan, today) >= SHOP_RESCAN_DAYS);
+    return { ...m, status: s.status || '', thief, lastScan: s.lastScan || '', scanned: s.scanned || 0, rescan: Boolean(s.rescan), due, note: s.note || '' };
+  }).sort((a, b) => b.thief - a.thief || b.total - a.total);
 }

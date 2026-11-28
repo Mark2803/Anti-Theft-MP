@@ -33,9 +33,16 @@ function collectImages(node, out, depth = 0) {
   return out;
 }
 
+// SKU и путь карточки (/product/название-SKU/) из плитки товара.
 function productLink(o) {
   const cands = [o?.action?.link, o?.link, o?.deeplink, o?.action?.url, o?.url];
-  for (const c of cands) if (typeof c === 'string') { const m = c.match(PRODUCT_RE); if (m) return m[1]; }
+  for (const c of cands) if (typeof c === 'string') {
+    const m = c.match(PRODUCT_RE);
+    if (m) {
+      const path = (c.match(/\/product\/[^?#"\s]*/) || [''])[0];
+      return { sku: m[1], path: path && !path.endsWith('/') ? `${path}/` : path };
+    }
+  }
   return null;
 }
 
@@ -64,12 +71,16 @@ export function extractProducts(json) {
     const walk = (n, d) => {
       if (d > 12 || n == null || typeof n !== 'object') return;
       if (Array.isArray(n)) { n.forEach((x) => walk(x, d + 1)); return; }
-      const sku = productLink(n);
-      if (sku) {
+      const link = productLink(n);
+      if (link) {
+        const { sku, path } = link;
         const images = [...collectImages(n, new Set())];
         const prev = seen.get(sku);
-        if (!prev) seen.set(sku, { sku, title: tileTitle(n), images, widget: key });
-        else if (!prev.images.length && images.length) prev.images = images;
+        if (!prev) seen.set(sku, { sku, title: tileTitle(n), images, widget: key, path });
+        else {
+          if (!prev.images.length && images.length) prev.images = images;
+          if (!prev.path && path) prev.path = path;
+        }
         return;
       }
       for (const v of Object.values(n)) if (typeof v === 'object') walk(v, d + 1);
@@ -151,6 +162,11 @@ function textOf(node) {
   };
   walk(node, 0);
   return parts.join(' ');
+}
+
+// Это страница карточки товара (а не выдача поиска, куда Ozon перекидывает короткие ссылки /product/SKU/)?
+export function isProductPage(json) {
+  return widgets(json).some(({ key }) => /^(webGallery|webProductHeading)/i.test(key));
 }
 
 // Адрес продолжения страницы (Ozon отдаёт длинные страницы частями).

@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { looksBlocked, nextPage, extractProducts, fullImage } from './parse.js';
+import { looksBlocked, nextPage, extractProducts, fullImage, isProductPage } from './parse.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -247,6 +247,34 @@ export class OzonClient {
     return pages;
   }
 
+  // Страницы карточки товара по SKU. Короткую ссылку /product/SKU/ Ozon перекидывает в поиск,
+  // поэтому, если пришла выдача, находим в ней настоящую ссылку на карточку и открываем её.
+  // Ответ: { pages, path } (path — настоящий адрес карточки или '' если товара нет).
+  async productPages(sku, extra = 0, knownPath = '') {
+    sku = String(sku);
+    // Настоящий адрес уже известен (из выдачи или магазина) — сразу по нему.
+    if (knownPath && knownPath.includes(sku)) {
+      const pages = await this.pageWithNext(knownPath, extra);
+      if (isProductPage(pages[0])) return { pages, path: knownPath };
+    }
+    const first = await this.pageJson(`/product/${sku}/`);
+    if (first.notFound) return { pages: [first], path: '' };
+    if (isProductPage(first)) {
+      const pages = [first];
+      let next = nextPage(first);
+      for (let i = 0; i < extra && next; i++) { const j = await this.pageJson(next); pages.push(j); next = nextPage(j); }
+      return { pages, path: `/product/${sku}/` };
+    }
+    let hit = extractProducts(first).find((p) => p.sku === sku && p.path);
+    if (!hit) {
+      const j = await this.pageJson(`/search/?text=${sku}`);
+      hit = j.notFound ? null : extractProducts(j).find((p) => p.sku === sku && p.path);
+    }
+    if (!hit) return { pages: [{ notFound: true }], path: '' };
+    const pages = await this.pageWithNext(hit.path, extra);
+    return { pages, path: hit.path };
+  }
+
   // Скачать картинку (с CDN Ozon) — не быстрее ~3 штук в секунду.
   async imageBytes(url) {
     await sleep(rnd(250, 450));
@@ -292,62 +320,90 @@ export class OzonClient {
   }
 
   // «Поиск по фото» Ozon: загрузить картинку и забрать выдачу похожих товаров.
-  // Кнопку ищем несколькими способами (значок камеры у строки поиска, окно «Загрузить фото»,
-  // скрытое поле загрузки). Ответ: [{ sku, title, images }] или null, если не получилось
-  // (тогда в журнал пишется, что робот видел, и сохраняется снимок экрана).
-  async photoSearch(bytes) {
+  // Как у Ozon (проверено по журналу Марка 28.11.2026): в строке поиска справа — значок камеры
+  // без подписи; по нажатию открывается окошко «Перетащите или загрузите фото» с полем
+  // «Вставьте изображение или URL-ссылку». Робот нажимает на значок (по его месту в строке поиска)
+  // и вставляет в поле адрес фото своей карточки; запасной путь — «загрузите фото» (выбор файла).
+  // Ответ: [{ sku, title, images, path }] или null, если не получилось (тогда в журнал — что
+  // робот видел, и снимок экрана).
+  async photoSearch(bytes, imageUrl = '') {
     await this.pace();
     this.pages++;
     const page = this.page;
-    const file = { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await this.toJpeg(bytes).catch(() => Buffer.from(bytes)) };
     await page.goto('https://www.ozon.ru/', { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
     await sleep(rnd(2500, 4000));
     if (!(await this.hasProducts()) && this.interactive && !(await this.askHuman())) throw new BlockedError('Ozon не пустил на главную для поиска по фото');
     const before = page.url();
-
-    // Нажать на элемент и поймать окно выбора файла (или появившееся поле загрузки).
-    const tryUpload = async (el) => {
-      const chooser = page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null);
-      await el.click({ timeout: 3000 }).catch(() => {});
-      const fc = await chooser;
-      if (fc) { await fc.setFiles(file); return true; }
-      return false;
-    };
-    const tryInput = async () => {
-      const inp = page.locator('input[type=file]');
-      if (await inp.count()) { await inp.first().setInputFiles(file).catch(() => {}); return true; }
-      return false;
-    };
-
-    let ok = await tryInput();
-    const PHOTO = /фото|изображ|камер|картинк|photo|image|camera/i;
     const seenLabels = [];
-    if (!ok) {
-      // Кнопки рядом со строкой поиска: подпись, подсказка или текст про фото/камеру.
-      const cands = page.locator('header button, header [role=button], header svg, [data-widget*="search" i] button, [data-widget*="search" i] [role=button], form button, [aria-label], [title]');
-      const n = Math.min(await cands.count(), 400);
-      const pick = [];
-      for (let i = 0; i < n && pick.length < 6; i++) {
-        const el = cands.nth(i);
-        const label = await el.evaluate((e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('data-testid'), e.querySelector?.('title')?.textContent, (e.innerText || '').slice(0, 40)].filter(Boolean).join(' / ')).catch(() => '');
-        if (label && seenLabels.length < 25 && !seenLabels.includes(label)) seenLabels.push(label);
-        if (PHOTO.test(label) && await el.isVisible().catch(() => false)) pick.push(el);
-      }
-      for (const el of pick) {
-        if (await tryUpload(el)) { ok = true; break; }
+
+    // Окошко поиска по фото открыто?
+    const urlField = () => page.locator('input[placeholder*="URL" i], input[placeholder*="изображени" i], textarea[placeholder*="URL" i]').first();
+    const popupOpen = async () => (await urlField().isVisible().catch(() => false)) || (await page.getByText(/загрузите фото|перетащите/i).first().isVisible().catch(() => false));
+
+    // 1) Найти значок камеры: маленький элемент в правой части строки поиска, левее синей кнопки «Найти».
+    const search = page.locator('input[placeholder*="Искать" i], input[name="text"], input[type="search"]').first();
+    let opened = false;
+    if (await search.isVisible().catch(() => false)) {
+      const spots = await search.evaluate((inp) => {
+        const ir = inp.getBoundingClientRect();
+        let box = inp;
+        for (let i = 0; i < 6 && box.parentElement; i++) {
+          box = box.parentElement;
+          if (box.getBoundingClientRect().width > ir.width + 40) break;
+        }
+        const br = box.getBoundingClientRect();
+        const submit = box.querySelector('button[type="submit"]');
+        const sr = submit?.getBoundingClientRect();
+        const out = [];
+        for (const e of box.querySelectorAll('button, [role="button"], svg, img, span, div, label')) {
+          const r = e.getBoundingClientRect();
+          if (r.width < 10 || r.width > 56 || r.height < 10 || r.height > 56) continue;
+          if (r.left < ir.left + ir.width * 0.5) continue;
+          if (sr && r.left >= sr.left - 2) continue;          // это кнопка «Найти»
+          if (r.top < br.top - 4 || r.bottom > br.bottom + 4) continue;
+          out.push({ x: r.left + r.width / 2, y: r.top + r.height / 2, tag: e.tagName.toLowerCase(), cls: String(e.className?.baseVal ?? e.className ?? '').slice(0, 40) });
+        }
+        out.sort((a, b) => b.x - a.x);
+        // Запасные точки: правый край самого поля ввода (значок часто нарисован внутри него).
+        out.push({ x: ir.right - 18, y: ir.top + ir.height / 2, tag: 'край поля' }, { x: ir.right + 16, y: ir.top + ir.height / 2, tag: 'за полем' });
+        return out.slice(0, 8);
+      }).catch(() => []);
+      for (const sp of spots) {
+        seenLabels.push(`${sp.tag}${sp.cls ? `.${sp.cls}` : ''} @${Math.round(sp.x)},${Math.round(sp.y)}`);
+        await page.mouse.click(sp.x, sp.y).catch(() => {});
         await sleep(1200);
-        if (await tryInput()) { ok = true; break; }
-        // Открылось окно — внутри кнопка «Загрузить / Выбрать фото».
-        const inner = page.getByText(/загрузить|выбрать|с компьютера|перетащите|выберите/i);
-        const m = Math.min(await inner.count(), 5);
-        for (let j = 0; j < m && !ok; j++) if (await tryUpload(inner.nth(j))) ok = true;
-        if (ok) break;
+        if (await popupOpen()) { opened = true; break; }
         await page.keyboard.press('Escape').catch(() => {});
       }
     }
+
+    // 2) Вставить адрес фото в поле окошка (так же, как Марк вставляет картинку руками).
+    let ok = false;
+    if (opened && imageUrl && await urlField().isVisible().catch(() => false)) {
+      const f = urlField();
+      await f.click().catch(() => {});
+      await f.fill(imageUrl).catch(() => {});
+      await sleep(500);
+      await f.press('Enter').catch(() => {});
+      ok = await page.waitForURL((u) => u.toString() !== before, { timeout: 15_000 }).then(() => true, () => false);
+      if (!ok) this.log('  поиск по фото: адрес картинки вставлен, но выдача не открылась — пробую загрузить файл');
+    }
+    // 3) Запасной путь: «загрузите фото» → выбор файла.
+    if (!ok && opened) {
+      const file = { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await this.toJpeg(bytes).catch(() => Buffer.from(bytes)) };
+      const inp = page.locator('input[type=file]');
+      if (await inp.count()) { await inp.first().setInputFiles(file).catch(() => {}); ok = true; }
+      else {
+        const link = page.getByText(/загрузите фото|загрузить фото|выберите/i).first();
+        const chooser = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
+        await link.click({ timeout: 3000 }).catch(() => {});
+        const fc = await chooser;
+        if (fc) { await fc.setFiles(file); ok = true; }
+      }
+    }
     if (!ok) {
-      this.log('  Поиск по фото: не нашёл кнопку загрузки фото. Что было рядом с поиском:');
-      for (const l of seenLabels.slice(0, 25)) this.log(`    · ${l}`);
+      this.log(`  Поиск по фото: ${opened ? 'окошко открылось, но загрузить фото не удалось' : 'не открылось окошко поиска по фото'}. Куда робот нажимал:`);
+      for (const l of seenLabels.slice(0, 10)) this.log(`    · ${l}`);
       await this.saveDebug('photo-search');
       return null;
     }
