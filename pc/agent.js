@@ -25,7 +25,20 @@ const keyFile = path.join(HOME, 'agent.key');
 const KEY = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').trim() : (() => { const k = randomBytes(18).toString('hex'); writeFileSync(keyFile, k); return k; })();
 const URL_UI = `http://127.0.0.1:${PORT}/?k=${KEY}`;
 
+// Страница «Антивора» открывается отдельным окном-приложением Chrome/Edge со своим пустым
+// профилем (без адресной строки, без личного профиля Марка). Если браузер не найден — обычным браузером.
 function openBrowser(u) {
+  const browser = loadConfig().browser;
+  if (browser && existsSync(browser)) {
+    const p = spawn(browser, [`--app=${u}`, `--user-data-dir=${path.join(HOME, 'window-profile')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,900'],
+      { stdio: 'ignore', detached: true });
+    p.on('error', () => openDefault(u));
+    p.unref();
+    return;
+  }
+  openDefault(u);
+}
+function openDefault(u) {
   if (WIN) spawn(process.env.ComSpec || path.join(SYS32, 'cmd.exe'), ['/c', 'start', '""', u], { stdio: 'ignore', windowsHide: true, detached: true }).unref();
   else console.log(`Откройте: ${u}`);
 }
