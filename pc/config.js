@@ -10,7 +10,8 @@ import path from 'node:path';
 export const HOME = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Antivor') : path.join(os.homedir(), '.antivor');
 export const PATHS = {
   config: path.join(HOME, 'config.json'),
-  profile: path.join(HOME, 'chrome-profile'),
+  // Новый профиль (v2): в старом остались отметки Ozon от запуска с «роботными» флагами.
+  profile: path.join(HOME, 'chrome-profile-v2'),
   log: path.join(HOME, 'last-run.log'),
   lock: path.join(HOME, 'scan.lock'),
 };

@@ -7,6 +7,7 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { looksBlocked, nextPage } from './parse.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,10 +58,16 @@ export class OzonClient {
       const u = new URL(this.proxy);
       proxy = { server: `${u.protocol}//${u.host}`, username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) };
     }
-    if (this.interactive) {
-      // Настоящее окно Chrome со своим профилем. Строку браузера не подменяем — она и так настоящая.
+    if (this.interactive && this.chromePath) {
+      // Компьютер Марка: запускаем обычный Chrome сами — как с ярлыка, без «роботных» флагов
+      // (--enable-automation, --no-sandbox и т. п.: по ним Ozon узнаёт робота и не пускает),
+      // со своим профилем, и только потом подключаемся к нему.
+      await this.launchRealChrome();
+    } else if (this.interactive) {
+      // Запасной путь, если путь к Chrome неизвестен.
       this.context = await chromium.launchPersistentContext(this.userDataDir, {
-        headless: false, executablePath: this.chromePath || undefined, args, proxy, viewport: null, ...opts,
+        headless: false, executablePath: undefined, args, proxy, viewport: null, ...opts,
+        ignoreDefaultArgs: ['--enable-automation', '--no-sandbox'], chromiumSandbox: true,
       });
       this.browser = null;
       this.page = this.context.pages()[0] || await this.context.newPage();
@@ -76,7 +83,7 @@ export class OzonClient {
       });
       this.page = await this.context.newPage();
     }
-    await this.context.addInitScript(() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); });
+    if (!this.interactive) await this.context.addInitScript(() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); });
     // Для разбора неудач: какие запросы не прошли и куда перенаправляли.
     this.netLog = [];
     this.page.on('requestfailed', (r) => this.netLog.push(`не прошёл: ${r.url().slice(0, 120)} — ${r.failure()?.errorText}`));
@@ -143,7 +150,41 @@ export class OzonClient {
     } catch (e) { this.log(`  (не удалось сохранить подробности: ${e.message})`); }
   }
 
+  // Обычный Chrome с отдельным профилем робота и «служебным входом» для подключения.
+  async launchRealChrome() {
+    const port = 9300 + Math.floor(Math.random() * 600);
+    this.chromeProc = spawn(this.chromePath, [
+      `--user-data-dir=${this.userDataDir}`,
+      `--remote-debugging-port=${port}`,
+      '--no-first-run', '--no-default-browser-check', '--lang=ru-RU',
+      ...(this.proxy ? [`--proxy-server=${new URL(this.proxy).host}`] : []),
+      // Только для проверки программы на сервере разработчика (там Chrome запускается от root).
+      ...(process.env.CHROME_EXTRA_ARGS ? process.env.CHROME_EXTRA_ARGS.split(' ') : []),
+      'about:blank',
+    ], { stdio: 'ignore' });
+    this.chromeProc.on('error', (e) => this.log(`Chrome не запустился: ${e.message}`));
+    let lastErr;
+    for (let i = 0; i < 40; i++) {
+      await sleep(500);
+      try { this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 5000 }); break; } catch (e) { lastErr = e; }
+    }
+    if (!this.browser) throw new Error(`Не удалось подключиться к Chrome: ${lastErr?.message?.split('\n')[0]}`);
+    this.ownChrome = true;
+    this.context = this.browser.contexts()[0];
+    this.page = this.context.pages()[0] || await this.context.newPage();
+  }
+
   async close() {
+    if (this.ownChrome) {
+      // Закрываем своё окно Chrome целиком.
+      await this.browser?.close().catch(() => {});
+      const pid = this.chromeProc?.pid;
+      if (pid) {
+        if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+        else try { process.kill(pid); } catch { /* уже закрыт */ }
+      }
+      return;
+    }
     if (this.browser) await this.browser.close().catch(() => {});
     else await this.context?.close().catch(() => {});
   }
