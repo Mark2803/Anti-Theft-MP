@@ -87,17 +87,23 @@ if (-not $conf.token) {
 $json = $conf | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText($Cfg, $json, (New-Object Text.UTF8Encoding $false))
 
-# Ярлык на рабочем столе: открывает страницу управления.
-$desk = [Environment]::GetFolderPath('Desktop')
+# Ярлык «Антивор» на рабочем столе и в меню «Пуск». Название собрано из кодов букв:
+# при запуске через «irm | iex» русские буквы в тексте скрипта могут прочитаться неверно.
+$Name = -join [char[]](0x0410, 0x043D, 0x0442, 0x0438, 0x0432, 0x043E, 0x0440)
 $sh = New-Object -ComObject WScript.Shell
-$lnk = $sh.CreateShortcut((Join-Path $desk 'Антивор.lnk'))
-$lnk.TargetPath = $Node
-$lnk.Arguments = '"' + (Join-Path $App 'pc\agent.js') + '"'
-$lnk.WorkingDirectory = $App
-$lnk.IconLocation = "$Browser,0"
-$lnk.Description = 'Антивор — поиск копий карточек Ozon'
-$lnk.WindowStyle = 7
-$lnk.Save()
+$places = @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs'))
+foreach ($dir in $places) {
+  try {
+    $lnk = $sh.CreateShortcut((Join-Path $dir "$Name.lnk"))
+    $lnk.TargetPath = $Node
+    $lnk.Arguments = '"' + (Join-Path $App 'pc\agent.js') + '"'
+    $lnk.WorkingDirectory = $App
+    $lnk.IconLocation = "$Browser,0"
+    $lnk.WindowStyle = 7
+    $lnk.Save()
+    Write-Host "Shortcut: $(Join-Path $dir "$Name.lnk")"
+  } catch { Write-Host "Shortcut error ($dir): $($_.Exception.Message)" -ForegroundColor Yellow }
+}
 
 # Если расписание было включено — обновим задачу (путь к программе мог измениться).
 if ($conf.schedule.enabled) {
@@ -105,5 +111,5 @@ if ($conf.schedule.enabled) {
 }
 
 Write-Host ''
-Write-Host 'Готово. На рабочем столе появился ярлык «Антивор» — открываю его.' -ForegroundColor Green
+Write-Host 'OK. Antivor installed:' $Root -ForegroundColor Green
 Start-Process -FilePath $Node -ArgumentList ('"' + (Join-Path $App 'pc\agent.js') + '"') -WorkingDirectory $App -WindowStyle Minimized
