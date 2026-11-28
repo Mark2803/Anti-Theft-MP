@@ -261,10 +261,44 @@ if (PC) {
   });
 }
 
+// --- «Проверка глазами» (только в приложении на компьютере) ---
+async function rvRefresh() {
+  const r = await api('pc/review/status');
+  $('#rv-start').disabled = r.running;
+  $('#rv-pause').hidden = !r.running || r.mode !== 'auto';
+  $('#rv-stop').hidden = !r.running;
+  $('#rv-status').textContent = r.running
+    ? `Идёт проверка: ${r.n} из ${r.total} (SKU ${r.current})${r.paused ? ' — пауза' : ''} · копий: ${r.copies}, не копий: ${r.notCopies}`
+    : r.finishedAt ? `Проверка закончена${r.error ? ` (${r.error})` : ''}: копий ${r.copies}, не копий ${r.notCopies}.` : '';
+  $('#rv-results').innerHTML = r.results.map((x) => `<li class="${x.verdict === 'not' ? 'not' : ''}" title="${esc(x.note || x.error || '')}">${esc(x.sku)} — ${x.verdict === 'not' ? 'не копия' : 'копия'}${x.fix ? ' (исправлено)' : ''}${x.error ? ' ⚠' : ''}</li>`).join('');
+  return r;
+}
+if (PC) {
+  $('#review-box').hidden = false;
+  $('#rv-fill').addEventListener('click', () => {
+    const list = view === 'journal' ? [] : state.suspects.filter(inView).map((x) => x.sku);
+    $('#rv-skus').value = list.join('\n');
+    toast(list.length ? `Взято SKU: ${list.length}` : 'В этом разделе списка нет — откройте «Проверить» или «Подать жалобу»');
+  });
+  $('#rv-start').addEventListener('click', async () => {
+    try {
+      await api('pc/review/start', { method: 'POST', body: JSON.stringify({ skus: $('#rv-skus').value, mode: document.querySelector('[name=rv-mode]:checked').value, interval: Number($('#rv-interval').value) }) });
+      toast('Открываю окно Chrome с карточками…');
+      await rvRefresh();
+    } catch (e) { toast(e.message); }
+  });
+  $('#rv-pause').addEventListener('click', () => api('pc/review/key', { method: 'POST', body: JSON.stringify({ key: 'Space' }) }).then(rvRefresh));
+  $('#rv-stop').addEventListener('click', () => api('pc/review/key', { method: 'POST', body: JSON.stringify({ key: 'Escape' }) }).then(rvRefresh));
+}
+
 if (await login()) {
   if (PC) {
     let wasRunning = false;
+    let rvWas = false;
     const tick = async () => {
+      const rv = await rvRefresh().catch(() => ({}));
+      if (rv.running || rvWas) await load();
+      rvWas = Boolean(rv.running);
       const s = await pcRefresh();
       if (s.running || wasRunning) await load();
       if (wasRunning && !s.running) toast('Прогон завершён — итог в строке «Последний прогон».');

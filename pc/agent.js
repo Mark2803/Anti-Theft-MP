@@ -14,6 +14,7 @@ import { loadConfig, saveConfig, PATHS, HOME } from './config.js';
 import { setSchedule, removeSchedule, scheduleInfo } from './schedule.js';
 import { scanRunning } from '../src/ozon/files.js';
 import { remoteRepo } from '../src/ozon/repo.js';
+import { Review } from './review.js';
 
 const PORT = 3421;
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -66,6 +67,30 @@ function stopScan() {
   else process.kill(pid);
   return true;
 }
+
+// «Проверка глазами»: решения сразу уходят на сервер.
+async function serverCall(cfg, p, method = 'GET', body) {
+  const r = await fetch(`${cfg.server.replace(/\/+$/, '')}${p}`, {
+    method, headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d?.error?.message || `сервер ответил ${r.status}`);
+  return d;
+}
+const review = new Review({
+  chromePath: loadConfig().browser,
+  profileDir: path.join(HOME, 'review-profile'),
+  log: (m) => console.log(m),
+  setVerdict: async (sku, verdict) => {
+    const cfg = loadConfig();
+    const cur = review.info[sku];
+    // «Копия» не понижает уже поданную жалобу; «Не копия» — всегда «Не копия».
+    if (verdict === 'copy' && cur && cur.status !== 'new' && cur.status !== 'dismissed') return;
+    await serverCall(cfg, `/api/ozon/suspects/${sku}`, 'PATCH', { status: verdict === 'copy' ? 'confirmed' : 'dismissed', note: verdict === 'copy' ? (cur?.note || '') : (cur?.note ? cur.note : 'Проверено глазами: не копия') });
+    if (cur) cur.status = verdict === 'copy' ? 'confirmed' : 'dismissed';
+  },
+});
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
@@ -142,6 +167,23 @@ const server = http.createServer(async (req, res) => {
       cfg.schedule = { enabled: Boolean(b.enabled), time };
       saveConfig(cfg);
       return send(res, 200, { ok: true, task: await scheduleInfo() });
+    }
+    // «Проверка глазами».
+    if (p === '/api/pc/review/status') return send(res, 200, review.status());
+    if (p === '/api/pc/review/start' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 200_000)).toString() || '{}'); } catch { /* пусто */ }
+      try {
+        const st = await serverCall(cfg, '/api/ozon/state');
+        const info = Object.fromEntries(st.suspects.map((x) => [x.sku, { ...x, statusText: st.statuses[x.status] }]));
+        review.chromePath = cfg.browser;
+        await review.start({ skus: String(b.skus || '').split(/[\s,;]+/), mode: b.mode, interval: b.interval, info });
+        return send(res, 200, review.status());
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/pc/review/key' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      await review.onKey(String(b.key || ''));
+      return send(res, 200, review.status());
     }
     if (p === '/api/pc/check' && req.method === 'POST') {
       try {

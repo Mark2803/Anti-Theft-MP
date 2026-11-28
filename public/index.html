@@ -60,6 +60,22 @@
     <pre id="log" hidden></pre>
   </section>
 
+  <section class="box" id="review-box" hidden>
+    <h3 class="box-title">Проверка глазами</h3>
+    <p class="hint">Робот по очереди откроет карточки Ozon в отдельном окне Chrome. Сверху на карточке — проверяемый SKU, оригинал и мини-фото «моё — копия». Клавиши в окне с карточкой: <b>Y</b> — копия, <b>N</b> — не копия, <b>←</b> — назад, <b>пробел</b> — пауза (в автоматическом режиме), <b>Esc</b> — закончить. Решения сразу сохраняются: «копия» → «Подать жалобу», «не копия» → «Не копии».</p>
+    <div class="review-grid">
+      <label>SKU для проверки (по одному в строке)<textarea id="rv-skus" rows="5"></textarea></label>
+      <div class="review-opts">
+        <button id="rv-fill" class="ghost" type="button">Взять из списка ниже</button>
+        <label class="check"><input type="radio" name="rv-mode" value="manual" checked> Ручной: жду Y или N на каждой</label>
+        <label class="check"><input type="radio" name="rv-mode" value="auto"> Автоматический: листать каждые <input id="rv-interval" type="number" min="0.5" max="30" step="0.5" value="2" class="num"> с (пролистанные — копии)</label>
+        <div class="row"><button id="rv-start" class="blue" type="button">Начать проверку</button><button id="rv-pause" class="ghost" type="button" hidden>Пауза / дальше</button><button id="rv-stop" class="red" type="button" hidden>Закончить</button></div>
+      </div>
+    </div>
+    <p id="rv-status" class="hint"></p>
+    <ul id="rv-results" class="rv-results"></ul>
+  </section>
+
   <section class="box">
     <div class="list-head">
       <div class="chips" id="views" role="group" aria-label="Что показать">
