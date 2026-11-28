@@ -105,6 +105,18 @@ foreach ($dir in $places) {
   } catch { Write-Host "Shortcut error ($dir): $($_.Exception.Message)" -ForegroundColor Yellow }
 }
 
+# Ссылки antivor://run и antivor://open со страницы «Антивора» в «Менеджменте» запускают это приложение.
+try {
+  $base = 'HKCU:\Software\Classes\antivor'
+  $cmd = '"' + $Node + '" "' + (Join-Path $App 'pc\agent.js') + '" "%1"'
+  New-Item -Path $base -Force | Out-Null
+  Set-ItemProperty -Path $base -Name '(Default)' -Value 'URL:Antivor'
+  New-ItemProperty -Path $base -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+  New-Item -Path "$base\shell\open\command" -Force | Out-Null
+  Set-ItemProperty -Path "$base\shell\open\command" -Name '(Default)' -Value $cmd
+  Write-Host 'Link antivor:// registered'
+} catch { Write-Host "Link antivor:// error: $($_.Exception.Message)" -ForegroundColor Yellow }
+
 # Если расписание было включено — обновим задачу (путь к программе мог измениться).
 if ($conf.schedule.enabled) {
   & $Node (Join-Path $App 'pc\set-schedule.js') $conf.schedule.time

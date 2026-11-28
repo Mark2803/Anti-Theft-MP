@@ -24,6 +24,8 @@ mkdirSync(HOME, { recursive: true });
 const keyFile = path.join(HOME, 'agent.key');
 const KEY = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').trim() : (() => { const k = randomBytes(18).toString('hex'); writeFileSync(keyFile, k); return k; })();
 const URL_UI = `http://127.0.0.1:${PORT}/?k=${KEY}`;
+// Запуск по ссылке со страницы «Антивора» на сайте: antivor://run — сразу запустить робота, antivor://open — открыть окно.
+const WANT_RUN = /antivor:\/*run/i.test(process.argv.slice(2).join(' '));
 
 // Страница «Антивора» открывается отдельным окном-приложением Chrome/Edge со своим пустым
 // профилем (без адресной строки, без личного профиля Марка). Если браузер не найден — обычным браузером.
@@ -152,12 +154,20 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') { openBrowser(URL_UI); console.log('«Антивор» уже открыт — показываю страницу.'); setTimeout(() => process.exit(0), 1500); return; }
+  if (e.code === 'EADDRINUSE') {
+    // Приложение уже работает: попросим его запустить робота (если просили) и покажем окно.
+    const ask = WANT_RUN
+      ? fetch(`http://127.0.0.1:${PORT}/api/pc/run`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
+      : Promise.resolve();
+    ask.finally(() => { openBrowser(URL_UI); console.log('«Антивор» уже открыт — показываю окно.'); setTimeout(() => process.exit(0), 1500); });
+    return;
+  }
   console.error(e); process.exit(1);
 });
 server.listen(PORT, '127.0.0.1', () => {
   console.log('«Антивор» работает. Страница открыта в браузере.');
   console.log('Это окно можно свернуть. Если его закрыть, расписание и начатый прогон продолжат работать,');
   console.log('а страницу можно снова открыть ярлыком «Антивор».');
+  if (WANT_RUN && startScan()) console.log('Робот запущен по ссылке со страницы «Антивора».');
   openBrowser(URL_UI);
 });

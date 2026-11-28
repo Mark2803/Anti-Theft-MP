@@ -33,7 +33,11 @@
     <div id="run-info"></div>
     <div class="row">
       <button id="run-now" class="blue">Запустить проверку сейчас</button>
-      <span id="pc-hint" class="hint" hidden>Робот запускается с компьютера Марка: приложение «Антивор» (ярлык на рабочем столе), там же расписание.</span>
+      <span id="pc-hint" class="row" hidden>
+        <a class="blue btn" href="antivor://run">Запустить робота на компьютере</a>
+        <a class="ghost btn" href="antivor://open">Открыть приложение «Антивор»</a>
+        <span class="hint">Работает на компьютере, где установлено приложение «Антивор» (браузер спросит, открыть ли его). Там же расписание.</span>
+      </span>
       <button id="show-log" class="ghost">Журнал прогона</button>
     </div>
     <div id="pc-box" class="pc-box" hidden>
