@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { looksBlocked, nextPage } from './parse.js';
+import { looksBlocked, nextPage, extractProducts, fullImage } from './parse.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -258,33 +258,118 @@ export class OzonClient {
 
   async imagePixels(bytes) { return pagePixels(this.imgPage, bytes); }
 
-  // «Поиск по фото» Ozon: загрузить картинку в поиск и забрать выдачу.
-  // Кнопка поиска по фото не описана Ozon для роботов, поэтому всё — «как получится»:
-  // если не нашли поле загрузки, возвращаем null и продолжаем без этого источника.
+  // Перевести любую картинку (webp/png/jpg с CDN Ozon) в обычный JPEG — его поиск по фото примет точно.
+  async toJpeg(bytes) {
+    const b64 = await this.imgPage.evaluate(async (src) => {
+      const bin = Uint8Array.from(atob(src), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bin]));
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0);
+      const out = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer());
+      let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+      return btoa(s);
+    }, Buffer.from(bytes).toString('base64'));
+    return Buffer.from(b64, 'base64');
+  }
+
+  // Товары со страницы прямо из её содержимого (если данных JSON нет): ссылки /product/… и картинки рядом.
+  async productsFromDom() {
+    const raw = await this.page.evaluate(() => [...document.querySelectorAll('a[href*="/product/"]')].map((a) => {
+      const box = a.closest('[class*="tile"], [data-index], article, li') || a.parentElement;
+      const img = a.querySelector('img') || box?.querySelector('img');
+      return { href: a.getAttribute('href') || '', img: img?.currentSrc || img?.src || '', title: (a.innerText || '').trim().slice(0, 200) };
+    })).catch(() => []);
+    const seen = new Map();
+    for (const r of raw) {
+      const m = r.href.match(/\/product\/(?:[^/?#"]*?-)?(\d{5,12})\/?/);
+      if (!m) continue;
+      const p = seen.get(m[1]) || { sku: m[1], title: '', images: [], widget: 'dom' };
+      if (r.title.length > p.title.length) p.title = r.title;
+      if (r.img && /ozone\.ru/.test(r.img) && !p.images.length) p.images.push(fullImage(r.img));
+      seen.set(m[1], p);
+    }
+    return [...seen.values()];
+  }
+
+  // «Поиск по фото» Ozon: загрузить картинку и забрать выдачу похожих товаров.
+  // Кнопку ищем несколькими способами (значок камеры у строки поиска, окно «Загрузить фото»,
+  // скрытое поле загрузки). Ответ: [{ sku, title, images }] или null, если не получилось
+  // (тогда в журнал пишется, что робот видел, и сохраняется снимок экрана).
   async photoSearch(bytes) {
     await this.pace();
     this.pages++;
     const page = this.page;
-    await page.goto('https://www.ozon.ru/', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    const file = { name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await this.toJpeg(bytes).catch(() => Buffer.from(bytes)) };
+    await page.goto('https://www.ozon.ru/', { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
     await sleep(rnd(2500, 4000));
-    let input = page.locator('input[type=file]');
-    if (!(await input.count())) {
-      const btn = page.locator('header [aria-label*="фото" i], header [title*="фото" i], header [aria-label*="камер" i], form [aria-label*="фото" i]').first();
-      if (await btn.count()) { await btn.click().catch(() => {}); await sleep(1500); }
-      input = page.locator('input[type=file]');
-    }
-    if (!(await input.count())) return null;
+    if (!(await this.hasProducts()) && this.interactive && !(await this.askHuman())) throw new BlockedError('Ozon не пустил на главную для поиска по фото');
     const before = page.url();
-    await input.first().setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(bytes) });
-    try { await page.waitForURL((u) => u.toString() !== before, { timeout: 30_000 }); } catch { return null; }
-    await sleep(rnd(3000, 5000));
+
+    // Нажать на элемент и поймать окно выбора файла (или появившееся поле загрузки).
+    const tryUpload = async (el) => {
+      const chooser = page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null);
+      await el.click({ timeout: 3000 }).catch(() => {});
+      const fc = await chooser;
+      if (fc) { await fc.setFiles(file); return true; }
+      return false;
+    };
+    const tryInput = async () => {
+      const inp = page.locator('input[type=file]');
+      if (await inp.count()) { await inp.first().setInputFiles(file).catch(() => {}); return true; }
+      return false;
+    };
+
+    let ok = await tryInput();
+    const PHOTO = /фото|изображ|камер|картинк|photo|image|camera/i;
+    const seenLabels = [];
+    if (!ok) {
+      // Кнопки рядом со строкой поиска: подпись, подсказка или текст про фото/камеру.
+      const cands = page.locator('header button, header [role=button], header svg, [data-widget*="search" i] button, [data-widget*="search" i] [role=button], form button, [aria-label], [title]');
+      const n = Math.min(await cands.count(), 400);
+      const pick = [];
+      for (let i = 0; i < n && pick.length < 6; i++) {
+        const el = cands.nth(i);
+        const label = await el.evaluate((e) => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('data-testid'), e.querySelector?.('title')?.textContent, (e.innerText || '').slice(0, 40)].filter(Boolean).join(' / ')).catch(() => '');
+        if (label && seenLabels.length < 25 && !seenLabels.includes(label)) seenLabels.push(label);
+        if (PHOTO.test(label) && await el.isVisible().catch(() => false)) pick.push(el);
+      }
+      for (const el of pick) {
+        if (await tryUpload(el)) { ok = true; break; }
+        await sleep(1200);
+        if (await tryInput()) { ok = true; break; }
+        // Открылось окно — внутри кнопка «Загрузить / Выбрать фото».
+        const inner = page.getByText(/загрузить|выбрать|с компьютера|перетащите|выберите/i);
+        const m = Math.min(await inner.count(), 5);
+        for (let j = 0; j < m && !ok; j++) if (await tryUpload(inner.nth(j))) ok = true;
+        if (ok) break;
+        await page.keyboard.press('Escape').catch(() => {});
+      }
+    }
+    if (!ok) {
+      this.log('  Поиск по фото: не нашёл кнопку загрузки фото. Что было рядом с поиском:');
+      for (const l of seenLabels.slice(0, 25)) this.log(`    · ${l}`);
+      await this.saveDebug('photo-search');
+      return null;
+    }
+
+    // Ждём выдачу: новый адрес страницы или появление товаров.
+    await page.waitForURL((u) => u.toString() !== before, { timeout: 30_000 }).catch(() => {});
+    await sleep(rnd(3500, 5500));
+    let products = [];
     const u = new URL(page.url());
-    const sitePath = u.pathname + u.search;
-    const r = await page.evaluate(async (p) => {
-      const res = await fetch(`/api/entrypoint-api.bx/page/json/v2?url=${encodeURIComponent(p)}`, { credentials: 'include' });
-      return { status: res.status, text: await res.text() };
-    }, sitePath);
-    if (looksBlocked(r.status, r.text)) throw new BlockedError('Ozon ограничил доступ во время поиска по фото');
-    try { return JSON.parse(r.text); } catch { return null; }
+    if (u.toString() !== before) {
+      const r = await page.evaluate(async (p) => {
+        try {
+          const res = await fetch(`/api/entrypoint-api.bx/page/json/v2?url=${encodeURIComponent(p)}`, { credentials: 'include' });
+          return { status: res.status, text: await res.text() };
+        } catch (e) { return { status: 0, text: String(e) }; }
+      }, u.pathname + u.search);
+      if (looksBlocked(r.status, r.text) && r.status !== 0) throw new BlockedError('Ozon ограничил доступ во время поиска по фото');
+      try { products = extractProducts(JSON.parse(r.text)); } catch { /* возьмём со страницы */ }
+    }
+    if (!products.length) products = await this.productsFromDom();
+    this.log(`  поиск по фото: адрес выдачи ${u.pathname}${u.search.slice(0, 80)}, товаров ${products.length}`);
+    if (!products.length) await this.saveDebug('photo-search-result');
+    return products;
   }
 }

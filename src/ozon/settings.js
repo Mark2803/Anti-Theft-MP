@@ -17,7 +17,9 @@ export const DEFAULT_SETTINGS = {
   topPages: 3,          // каждый день: первые N страниц выдачи по каждому запросу
   deepPagesPerDay: 4,   // плюс «глубокая» порция: ещё N страниц, каждый день следующие
   cycleDays: 5,         // через столько дней глубокая порция начинается сначала
-  photoSearch: true,    // искать через «поиск по фото» Ozon
+  photoSearch: true,    // искать через «поиск по фото» Ozon — главный способ
+  photoPerSku: 3,       // сколько фото каждой своей карточки загружать в поиск по фото (обложка + слайды)
+  searchByQueries: true, // дополнительно искать по поисковым запросам (названиям)
   similarBlocks: true,  // смотреть «Похожие товары» на своих карточках
   minPhoto: 60,         // с какого совпадения фото (%) считать кандидатом
   minText: 40,          // с какого совпадения описания (%) считать кандидатом
@@ -44,6 +46,8 @@ export function normalizeSettings(input = {}) {
     deepPagesPerDay: clampInt(input.deepPagesPerDay, 0, 30, d.deepPagesPerDay),
     cycleDays: clampInt(input.cycleDays, 1, 14, d.cycleDays),
     photoSearch: input.photoSearch === undefined ? d.photoSearch : Boolean(input.photoSearch),
+    photoPerSku: clampInt(input.photoPerSku, 1, 10, d.photoPerSku),
+    searchByQueries: input.searchByQueries === undefined ? d.searchByQueries : Boolean(input.searchByQueries),
     similarBlocks: input.similarBlocks === undefined ? d.similarBlocks : Boolean(input.similarBlocks),
     minPhoto: clampInt(input.minPhoto, 30, 100, d.minPhoto),
     minText: clampInt(input.minText, 10, 100, d.minText),
@@ -67,7 +71,8 @@ export function pagesForDay(settings, now = new Date()) {
   return { top, deep, dayIndex };
 }
 
-export function isMySeller(settings, product) {
+export function isMySeller(settings, product, learned = []) {
+  if (product.sellerSlug && learned.includes(String(product.sellerSlug).toLowerCase())) return true;
   const slug = String(product.sellerSlug || '').toLowerCase();
   const name = String(product.seller || '').toLowerCase();
   return settings.mySellers.some((m) => {

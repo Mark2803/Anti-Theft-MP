@@ -126,7 +126,9 @@
         <label>до, сек<input type="number" name="delayMaxSec" min="3" max="180"></label>
       </div>
       <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть «Похожие товары» на своих карточках</label>
-      <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon</label>
+      <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon (главный способ)</label>
+      <label class="check">Фото каждой своей карточки для поиска по фото (обложка + слайды): <input type="number" name="photoPerSku" min="1" max="10" class="num"></label>
+      <label class="check"><input type="checkbox" name="searchByQueries"> Дополнительно искать по поисковым запросам (названиям)</label>
       <p class="hint" id="plan"></p>
       <button class="blue">Сохранить настройки</button>
     </form>

@@ -71,7 +71,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const { top: topP, deep: deepP } = pagesForDay(settings, new Date());
     const rechecks = Object.values(suspects).filter((x) => needsRecheck(x, new Date())).length;
     est = settings.mySkus.length * (settings.similarBlocks ? 3 : 1) + rechecks
-      + (settings.photoSearch ? settings.mySkus.length * 2 : 0) + settings.queries.length * (topP.length + deepP.length) + 30;
+      + (settings.photoSearch ? settings.mySkus.length * settings.photoPerSku : 0)
+      + (settings.searchByQueries ? settings.queries.length * (topP.length + deepP.length) : 0) + 30;
 
     client = new OzonClient({
       delayMinSec: settings.delayMinSec, delayMaxSec: settings.delayMaxSec, maxPages: settings.maxPagesPerRun,
@@ -87,6 +88,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     // --- 1. Оригиналы ---
     const similarPool = new Map();
     const mine = new Set(settings.mySkus);
+    const mySlugs = []; // свой магазин — узнаём по своим карточкам, его товары копиями не считаются
     setStage(1, 'Свои карточки', settings.mySkus.length);
     for (const [k, sku] of settings.mySkus.entries()) {
       stage.done = k;
@@ -103,7 +105,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         if (h) images.push({ url, h });
       }
       originals[sku] = { sku, title: p.title, description: p.description || old.description || '', images: images.length ? images : old.images, updatedAt: startedAt };
-      log(`Своя карточка ${sku}: ${images.length} фото, «${p.title.slice(0, 60)}»`);
+      log(`Своя карточка ${sku}: ${images.length} фото, «${p.title.slice(0, 60)}»${p.seller ? `, магазин «${p.seller}»` : ''}`);
+      if (p.sellerSlug && !mySlugs.includes(p.sellerSlug.toLowerCase())) { mySlugs.push(p.sellerSlug.toLowerCase()); log(`Свой магазин на Ozon: ${p.sellerUrl}`); }
       if (settings.similarBlocks) {
         for (const j of pages) for (const x of extractProducts(j)) if (!mine.has(x.sku) && !similarPool.has(x.sku)) similarPool.set(x.sku, x);
       }
@@ -169,33 +172,32 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       c.sources.add(source);
       cands.set(x.sku, c);
     };
-    setStage(3, 'Поиск кандидатов', settings.queries.length);
-    for (const x of similarPool.values()) add(x, 'похожие');
-    log(`«Похожие товары» на своих карточках: ${similarPool.size}`);
-
-    if (settings.photoSearch) {
-      let photoOk = true;
-      for (const o of origList) {
-        for (const img of o.images.slice(0, 2)) {
-          if (!photoOk) break;
-          await progress(`Поиск по фото: ${o.sku}`);
-          try {
-            const j = await client.photoSearch(await client.imageBytes(img.url));
-            if (!j) { photoOk = false; notes.push('Поиск по фото Ozon не сработал — пропущен'); log('! Поиск по фото не сработал, пропускаю этот способ'); break; }
-            const found = extractProducts(j);
-            found.forEach((x) => add(x, 'по фото'));
-            log(`Поиск по фото (${o.sku}): ${found.length} товаров`);
-          } catch (e) {
-            if (e instanceof BlockedError) throw e;
-            photoOk = false; notes.push(`Поиск по фото: ${e.message}`); log(`! Поиск по фото: ${e.message}`);
-          }
-        }
+    // Главный способ — поиск по фото: каждое из первых N фото каждой своей карточки.
+    const photoJobs = settings.photoSearch ? origList.flatMap((o) => o.images.slice(0, settings.photoPerSku).map((img, k) => ({ o, img, k }))) : [];
+    setStage(3, 'Поиск похожих по фото', photoJobs.length);
+    let photoOk = true;
+    for (const [k, job] of photoJobs.entries()) {
+      if (!photoOk) break;
+      stage.done = k;
+      await progress(`Поиск по фото: ${job.o.sku}, фото ${job.k + 1}`);
+      try {
+        const found = await client.photoSearch(await client.imageBytes(job.img.url));
+        if (!found) { photoOk = false; notes.push('Поиск по фото Ozon не сработал — подробности в журнале'); log('! Поиск по фото не сработал — подробности выше, остальные способы продолжаю'); break; }
+        found.forEach((x) => add(x, 'по фото'));
+        log(`Поиск по фото (${job.o.sku}, фото ${job.k + 1}): ${found.length} товаров`);
+      } catch (e) {
+        if (e instanceof BlockedError) throw e;
+        photoOk = false; notes.push(`Поиск по фото: ${e.message}`); log(`! Поиск по фото: ${e.message}`);
       }
     }
 
+    for (const x of similarPool.values()) add(x, 'похожие');
+    log(`«Похожие товары» на своих карточках: ${similarPool.size}`);
+    setStage(3, 'Поиск по запросам', settings.searchByQueries ? settings.queries.length : 0);
+
     const { top, deep, dayIndex } = pagesForDay(settings, now);
-    log(`Выдача: страницы ${top.join(', ')}${deep.length ? ` + глубокая порция ${deep[0]}–${deep.at(-1)} (день ${dayIndex + 1} из ${settings.cycleDays})` : ''}`);
-    for (const [k, q] of settings.queries.entries()) {
+    if (settings.searchByQueries) log(`Выдача: страницы ${top.join(', ')}${deep.length ? ` + глубокая порция ${deep[0]}–${deep.at(-1)} (день ${dayIndex + 1} из ${settings.cycleDays})` : ''}`);
+    for (const [k, q] of (settings.searchByQueries ? settings.queries : []).entries()) {
       stage.done = k;
       for (const n of [...top, ...deep]) {
         await progress(`Запрос «${q}», страница ${n}`);
@@ -234,7 +236,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       const pages = await client.pageWithNext(`/product/${c.sku}/`, 1);
       if (pages[0]?.notFound) { markSeen(c); continue; }
       const p = extractProduct(pages, c.sku);
-      if (!p.exists || isMySeller(settings, p)) { markSeen(c); continue; }
+      if (!p.exists || isMySeller(settings, p, mySlugs)) { markSeen(c); continue; }
       const hashed = await hashAll(p.images, 12);
       const v = judge(p, hashed);
       if (v && (v.photo >= settings.minPhoto || v.text >= settings.minText)) {

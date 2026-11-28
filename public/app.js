@@ -155,11 +155,12 @@ function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;
   for (const k of ['mySkus', 'mySellers', 'queries']) f.elements[k].value = s[k].join('\n');
-  for (const k of ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec']) f.elements[k].value = s[k];
+  for (const k of ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku']) f.elements[k].value = s[k];
+  f.elements.searchByQueries.checked = s.searchByQueries;
   f.elements.similarBlocks.checked = s.similarBlocks;
   f.elements.photoSearch.checked = s.photoSearch;
   const pl = state.plan;
-  $('#plan').textContent = `Сегодня робот смотрит страницы ${pl.top.join(', ')}${pl.deep.length ? ` и глубокую порцию ${pl.deep[0]}–${pl.deep.at(-1)} (день ${pl.dayIndex + 1} из ${s.cycleDays})` : ''} по каждому из ${s.queries.length} запросов.`;
+  $('#plan').textContent = `Поиск по фото: ${s.photoSearch ? `${s.photoPerSku} фото каждой из ${s.mySkus.length} карточек` : 'выключен'}. ${s.searchByQueries ? '' : 'Поиск по запросам выключен. '}По запросам робот смотрит страницы ${pl.top.join(', ')}${pl.deep.length ? ` и глубокую порцию ${pl.deep[0]}–${pl.deep.at(-1)} (день ${pl.dayIndex + 1} из ${s.cycleDays})` : ''} по каждому из ${s.queries.length} запросов.`;
   $('#add-orig').innerHTML = s.mySkus.map((k) => `<option>${esc(k)}</option>`).join('');
 }
 
@@ -220,7 +221,8 @@ $('#settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget; const body = {};
   for (const k of ['mySkus', 'mySellers', 'queries']) body[k] = f.elements[k].value.split('\n');
-  for (const k of ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec']) body[k] = Number(f.elements[k].value);
+  for (const k of ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku']) body[k] = Number(f.elements[k].value);
+  body.searchByQueries = f.elements.searchByQueries.checked;
   body.similarBlocks = f.elements.similarBlocks.checked;
   body.photoSearch = f.elements.photoSearch.checked;
   const bad = body.mySkus.map((x) => x.trim()).filter((x) => x && !SKU_RE.test(x));
