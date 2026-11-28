@@ -26,4 +26,16 @@ const res = await main({
   logFile: PATHS.log,
   where: 'компьютер',
 });
+// Окошко «прогон завершён» — чтобы было видно, что всё закончилось.
+if (process.platform === 'win32' && res?.error !== 'уже идёт') {
+  const st = res?.stats || {};
+  const text = res?.error
+    ? `Прогон прервался: ${res.error}\nПодробности — «Журнал прогона» в окне «Антивор».`
+    : `Прогон завершён.\nНовых копий: ${st.found ?? 0}\nПерепроверено: ${st.rechecked ?? 0}, удалено: ${st.removed ?? 0}\nСписок — в окне «Антивор».`;
+  await new Promise((done) => {
+    const p = spawn(POWERSHELL, ['-NoProfile', '-Command', `(New-Object -ComObject WScript.Shell).Popup($env:ANTIVOR_MSG, 0, 'Антивор', ${res?.error ? 48 : 64}) | Out-Null`],
+      { stdio: 'ignore', windowsHide: true, env: { ...process.env, ANTIVOR_MSG: text } });
+    p.on('exit', done); p.on('error', done);
+  });
+}
 process.exit(res?.error ? 1 : 0);

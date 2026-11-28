@@ -4,6 +4,8 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { HOME } from './config.js';
 
 export const TASK = 'Antivor-Ozon';
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,8 +25,13 @@ function ps(script) {
 
 export async function setSchedule(time) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Время — в виде ЧЧ:ММ');
+  // Через run-scan.vbs (его создаёт установщик) — без чёрного окна-терминала; если его нет — напрямую.
+  const vbs = path.join(HOME, 'run-scan.vbs');
+  const action = existsSync(vbs)
+    ? `$a = New-ScheduledTaskAction -Execute ${q(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'))} -Argument ${q('"' + vbs + '"')} -WorkingDirectory ${q(APP)}`
+    : `$a = New-ScheduledTaskAction -Execute ${q(process.execPath)} -Argument ${q('"' + path.join(APP, 'pc', 'scan-pc.js') + '"')} -WorkingDirectory ${q(APP)}`;
   await ps([
-    `$a = New-ScheduledTaskAction -Execute ${q(process.execPath)} -Argument ${q('"' + path.join(APP, 'pc', 'scan-pc.js') + '"')} -WorkingDirectory ${q(APP)}`,
+    action,
     `$t = New-ScheduledTaskTrigger -Daily -At ${q(time)}`,
     '$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 5) -MultipleInstances IgnoreNew',
     `Register-ScheduledTask -TaskName ${q(TASK)} -Action $a -Trigger $t -Settings $s -Description 'Antivor: poisk kopiy kartochek Ozon' -Force | Out-Null`,

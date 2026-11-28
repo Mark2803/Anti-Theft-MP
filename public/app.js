@@ -57,7 +57,17 @@ function render() {
 
   const r = state.run; const last = state.runs[0];
   let info = '';
-  if (r.running) info = `<p class="live">Идёт прогон${r.where ? ` (${esc(r.where)})` : ''}: ${esc(r.step || '')} · страниц Ozon: ${r.pages ?? 0}</p>`;
+  if (r.running) {
+    // Этап, полоска и «осталось ≈ N мин» (по средней скорости этого прогона).
+    const st = r.stage || {};
+    const ms = Date.now() - Date.parse(r.startedAt || new Date().toISOString());
+    const pages = r.pages || 0;
+    const pct = r.est ? Math.min(99, Math.round((pages / r.est) * 100)) : 0;
+    const left = pages >= 5 && r.est > pages ? Math.max(1, Math.round(((ms / pages) * (r.est - pages)) / 60000)) : null;
+    info = `<p class="live">Идёт прогон${r.where ? ` (${esc(r.where)})` : ''}: этап ${st.n || 0} из ${st.of || 4} — ${esc(st.name || 'подготовка')}${st.total ? ` (${Math.min((st.done || 0) + 1, st.total)} из ${st.total})` : ''}</p>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <p class="hint">${esc(r.step || '')} · страниц Ozon: ${pages} · идёт ${Math.round(ms / 60000)} мин${left ? ` · осталось примерно ${left} мин` : ' · время подсчитывается…'}</p>`;
+  }
   if (last) {
     info += `<p>Последний прогон${last.where ? ` (${esc(last.where)})` : ''}: ${dt(last.startedAt)}–${dt(last.finishedAt).slice(-5)} · страниц ${last.pages}, фото ${last.images}, кандидатов ${last.candidates}, подробно ${last.detailed}, <b>новых копий ${last.found}</b>, перепроверено ${last.rechecked}, удалено ${last.removed}${last.returned ? `, <b>вернулись ${last.returned}</b>` : ''}</p>`;
     if (last.error) info += `<p class="err">Прогон прервался: ${esc(last.error)}</p>`;
@@ -254,7 +264,12 @@ if (PC) {
 if (await login()) {
   if (PC) {
     let wasRunning = false;
-    const tick = async () => { const s = await pcRefresh(); if (s.running || wasRunning) await load(); wasRunning = s.running; };
+    const tick = async () => {
+      const s = await pcRefresh();
+      if (s.running || wasRunning) await load();
+      if (wasRunning && !s.running) toast('Прогон завершён — итог в строке «Последний прогон».');
+      wasRunning = s.running;
+    };
     tick().catch(() => {});
     setInterval(() => tick().catch(() => {}), 5000);
   } else setInterval(() => { if (state?.run?.running) load().catch(() => {}); }, 20_000);

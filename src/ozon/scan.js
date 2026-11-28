@@ -44,6 +44,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
   let error = '';
   let client = null;
   let step = '';
+  // Этап (1–4) и примерная оценка, сколько страниц Ozon откроет прогон, — для «осталось ≈ N мин».
+  let stage = { n: 0, of: 4, name: 'Подготовка', done: 0, total: 0 };
+  let est = 0;
+  const setStage = (n, name, total) => { stage = { n, of: 4, name, done: 0, total }; };
   // Состояние прогона и журнал — в хранилище (на сервер) не чаще раза в 5 секунд.
   const progress = async (s, force = false) => {
     step = s ?? step;
@@ -51,7 +55,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     lastSent = Date.now();
     const text = buf; buf = '';
     try {
-      await repo.progress({ running: true, pid: process.pid, startedAt, step, pages: client?.pages || 0, where }, text, firstSend);
+      await repo.progress({ running: true, pid: process.pid, startedAt, step, pages: client?.pages || 0, est, stage, where }, text, firstSend);
       firstSend = false;
     } catch (e) { buf = text + buf; console.error(`(состояние не отправлено: ${e.message})`); }
   };
@@ -64,6 +68,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const originals = data.originals || {};
     const suspects = data.suspects || {};
     const seen = data.seen || {};
+    const { top: topP, deep: deepP } = pagesForDay(settings, new Date());
+    const rechecks = Object.values(suspects).filter((x) => needsRecheck(x, new Date())).length;
+    est = settings.mySkus.length * (settings.similarBlocks ? 3 : 1) + rechecks
+      + (settings.photoSearch ? settings.mySkus.length * 2 : 0) + settings.queries.length * (topP.length + deepP.length) + 30;
 
     client = new OzonClient({
       delayMinSec: settings.delayMinSec, delayMaxSec: settings.delayMaxSec, maxPages: settings.maxPagesPerRun,
@@ -79,7 +87,9 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     // --- 1. Оригиналы ---
     const similarPool = new Map();
     const mine = new Set(settings.mySkus);
-    for (const sku of settings.mySkus) {
+    setStage(1, 'Свои карточки', settings.mySkus.length);
+    for (const [k, sku] of settings.mySkus.entries()) {
+      stage.done = k;
       await progress(`Свои карточки: ${sku}`);
       const pages = await client.pageWithNext(`/product/${sku}/`, settings.similarBlocks ? 2 : 0);
       const p = extractProduct(pages, sku);
@@ -125,7 +135,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
 
     // --- 2. Перепроверка найденных ---
     const now = new Date();
-    for (const s of Object.values(suspects).filter((x) => needsRecheck(x, now))) {
+    const toRecheck = Object.values(suspects).filter((x) => needsRecheck(x, now));
+    setStage(2, 'Перепроверка найденных копий', toRecheck.length);
+    for (const [k, s] of toRecheck.entries()) {
+      stage.done = k;
       await progress(`Перепроверка: ${s.sku}`);
       let check;
       try {
@@ -156,6 +169,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       c.sources.add(source);
       cands.set(x.sku, c);
     };
+    setStage(3, 'Поиск кандидатов', settings.queries.length);
     for (const x of similarPool.values()) add(x, 'похожие');
     log(`«Похожие товары» на своих карточках: ${similarPool.size}`);
 
@@ -181,7 +195,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
 
     const { top, deep, dayIndex } = pagesForDay(settings, now);
     log(`Выдача: страницы ${top.join(', ')}${deep.length ? ` + глубокая порция ${deep[0]}–${deep.at(-1)} (день ${dayIndex + 1} из ${settings.cycleDays})` : ''}`);
-    for (const q of settings.queries) {
+    for (const [k, q] of settings.queries.entries()) {
+      stage.done = k;
       for (const n of [...top, ...deep]) {
         await progress(`Запрос «${q}», страница ${n}`);
         const j = await client.pageJson(`/search/?text=${encodeURIComponent(q)}&page=${n}`);
@@ -198,6 +213,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       return !(s && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
     });
     stats.candidates = todo.length;
+    setStage(4, 'Подробная проверка кандидатов', todo.length);
+    est = (client?.pages || 0) + Math.ceil(todo.length * 0.35) * 2 + 2;
     log(`Кандидатов: ${cands.size}, новых для проверки: ${todo.length}`);
     const origTitles = origList.map((o) => o.title);
     let seenNew = {};
@@ -205,6 +222,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const flushSeen = async () => { if (Object.keys(seenNew).length) { await repo.saveSeen(seenNew); seenNew = {}; } };
 
     for (const [i, c] of todo.entries()) {
+      stage.done = i;
       await progress(`Проверка ${i + 1} из ${todo.length}`);
       const strongSource = c.sources.has('похожие') || c.sources.has('по фото');
       const tile = await hashAll(c.images, 4);
@@ -244,7 +262,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     } catch (e) { console.error(`Итог прогона не отправлен: ${e.message}`); }
     if (existsSync(lockFile)) unlinkSync(lockFile);
   }
-  return { error };
+  return { error, stats };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

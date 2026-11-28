@@ -87,6 +87,22 @@ if (-not $conf.token) {
 $json = $conf | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText($Cfg, $json, (New-Object Text.UTF8Encoding $false))
 
+# Запуск без чёрного окна-терминала: маленькие сценарии Windows (.vbs) запускают программу скрыто.
+function Write-Vbs($file, $script, $wait) {
+  $vbs = @(
+    'Set sh = CreateObject("WScript.Shell")',
+    ('sh.CurrentDirectory = "' + $App + '"'),
+    'arg = ""',
+    'If WScript.Arguments.Count > 0 Then arg = " """ & WScript.Arguments(0) & """"',
+    ('sh.Run """' + $Node + '"" ""' + (Join-Path $App $script) + '""" & arg, 0, ' + $wait)
+  ) -join "`r`n"
+  [IO.File]::WriteAllText((Join-Path $Root $file), $vbs, [Text.Encoding]::Unicode)
+}
+Write-Vbs 'start.vbs' 'pc\agent.js' 'False'
+Write-Vbs 'run-scan.vbs' 'pc\scan-pc.js' 'True'
+$Wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$StartVbs = Join-Path $Root 'start.vbs'
+
 # Ярлык «Антивор» на рабочем столе и в меню «Пуск». Название собрано из кодов букв:
 # при запуске через «irm | iex» русские буквы в тексте скрипта могут прочитаться неверно.
 $Name = -join [char[]](0x0410, 0x043D, 0x0442, 0x0438, 0x0432, 0x043E, 0x0440)
@@ -95,8 +111,8 @@ $places = @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::
 foreach ($dir in $places) {
   try {
     $lnk = $sh.CreateShortcut((Join-Path $dir "$Name.lnk"))
-    $lnk.TargetPath = $Node
-    $lnk.Arguments = '"' + (Join-Path $App 'pc\agent.js') + '"'
+    $lnk.TargetPath = $Wscript
+    $lnk.Arguments = '"' + $StartVbs + '"'
     $lnk.WorkingDirectory = $App
     $lnk.IconLocation = "$Browser,0"
     $lnk.WindowStyle = 7
@@ -108,7 +124,7 @@ foreach ($dir in $places) {
 # Ссылки antivor://run и antivor://open со страницы «Антивора» в «Менеджменте» запускают это приложение.
 try {
   $base = 'HKCU:\Software\Classes\antivor'
-  $cmd = '"' + $Node + '" "' + (Join-Path $App 'pc\agent.js') + '" "%1"'
+  $cmd = '"' + $Wscript + '" "' + $StartVbs + '" "%1"'
   New-Item -Path $base -Force | Out-Null
   Set-ItemProperty -Path $base -Name '(Default)' -Value 'URL:Antivor'
   New-ItemProperty -Path $base -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
@@ -124,4 +140,4 @@ if ($conf.schedule.enabled) {
 
 Write-Host ''
 Write-Host 'OK. Antivor installed:' $Root -ForegroundColor Green
-Start-Process -FilePath $Node -ArgumentList ('"' + (Join-Path $App 'pc\agent.js') + '"') -WorkingDirectory $App -WindowStyle Minimized
+Start-Process -FilePath $Wscript -ArgumentList ('"' + $StartVbs + '"')

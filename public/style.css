@@ -99,3 +99,5 @@ details.box[open] > summary { margin-bottom: 12px; }
 .journal li.removed { color: var(--green); }
 .journal li.found { font-weight: 500; }
 .journal li.back { color: var(--red); font-weight: 500; }
+.bar { height: 8px; background: #eef2f7; border-radius: 99px; overflow: hidden; margin: 6px 0; }
+.bar i { display: block; height: 100%; background: var(--blue); border-radius: 99px; transition: width .5s; }
