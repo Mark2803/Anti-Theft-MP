@@ -194,3 +194,21 @@ test('действия над несколькими карточками: ко�
   assert.deepEqual(Object.keys(all).sort(), ['33333', '44444']);
   assert.throws(() => applyBulk(all, ['33333'], 'взломать', now));
 });
+
+test('робот учится на отметках Марка: «не копия» больше не предлагается, фото копии узнаётся', async () => {
+  const { examples, learnedVerdict, decisionStats } = await import('../src/common/learn.js');
+  const hOurs = H(ours); const hOther = H(other);
+  const suspects = {
+    1: { sku: '1', status: 'dismissed', state: 'active', how: 'спорное фото — проверьте глазами', pair: { mine: 'm1', theirs: 't1', th: hOther } },
+    2: { sku: '2', status: 'complained', state: 'active', how: 'фото совпадает уверенно', pair: { mine: 'm2', theirs: 't2', th: H(withLogo(ours)) } },
+    3: { sku: '3', status: 'new', state: 'active', how: 'фото совпадает уверенно', pair: { mine: 'm2', theirs: 't3' } },
+  };
+  const ex = examples(suspects);
+  assert.equal(ex.negatives.length, 1); assert.equal(ex.positives.length, 1);
+  assert.deepEqual(learnedVerdict(H(brighter(other)), 'm1', ex), { kind: 'not', sku: '1' });
+  assert.equal(learnedVerdict(H(brighter(other)), 'm9', ex), null, '«не копия» — только для той же пары с моим фото');
+  assert.deepEqual(learnedVerdict(H(withLogo(ours)), 'm5', ex), { kind: 'copy', sku: '2' });
+  assert.equal(learnedVerdict(hOurs, 'm1', null), null);
+  const st = decisionStats(suspects);
+  assert.deepEqual(st.find((x) => x.how === 'фото совпадает уверенно'), { how: 'фото совпадает уверенно', yes: 1, no: 0, open: 1 });
+});

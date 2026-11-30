@@ -15,6 +15,7 @@ import { imageHashes, bestImageMatch, textSimilarity, titleSimilarity } from '..
 import { newSuspect, needsRecheck, sellersSummary, sellerSlug } from '../common/lifecycle.js';
 import { groupOriginals, parseGroups, photoPlan, baseTitle } from '../common/groups.js';
 import { makeAiJudge, AI_MODEL } from '../common/ai-judge.js';
+import { examples, learnedVerdict } from '../common/learn.js';
 import { extractProducts, extractProduct } from './parse.js';
 import { normalizeSettings, pagesForDay, isMySeller } from './settings.js';
 import { OzonClient, BlockedError } from './client.js';
@@ -41,7 +42,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
   };
 
   const startedAt = new Date().toISOString();
-  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, returned: 0, ai: 0 };
+  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, returned: 0, ai: 0, learnedSkip: 0, learnedCopy: 0 };
   const notes = [];
   let error = '';
   let client = null;
@@ -283,7 +284,9 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     let seenNew = {};
     const markSeen = (c) => { seenNew[c.sku] = { img: c.images[0] || '', at: today, v: 2 }; };
     const flushSeen = async () => { if (Object.keys(seenNew).length) { await repo.saveSeen(seenNew); seenNew = {}; } };
-    const newShops = new Map(); // магазины с уверенной копией из этого прогона → проверить целиком
+    const newShops = new Map();
+    // магазины с уверенной копией из этого прогона → проверить целиком (newShops, строка выше)
+    const learnedEx = examples(suspects); // отметки Марка «копия / не копия» — робот на них учится
 
     // Одна карточка-кандидат: быстрый отсев по фото из выдачи, при подозрении — карточка целиком.
     const checkCandidate = async (c) => {
@@ -312,7 +315,15 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       const hashed = await hashAll(p.images, 12);
       const v = judge(p, hashed);
       if (!v) { markSeen(c); return null; }
+      // Прошлые отметки Марка: такое же «их» фото уже было «не копией» или подтверждённой копией.
+      const theirH = hashed.find((x) => x.url === v.pair?.theirs)?.h;
+      const learned = v.verdict !== 'no' ? learnedVerdict(theirH, v.pair?.mine, learnedEx) : null;
+      if (learned?.kind === 'not' && v.text < settings.minText) {
+        log(`  ${c.sku}: такое же фото вы отметили «не копия» (SKU ${learned.sku}) — пропускаю`);
+        stats.learnedSkip++; markSeen(c); return null;
+      }
       let how = '';
+      if (learned?.kind === 'copy') { how = `то же фото, что у подтверждённой копии ${learned.sku}`; stats.learnedCopy++; } else
       if (v.verdict === 'copy') how = 'фото совпадает уверенно';
       else if (v.verdict === 'maybe') {
         const a = await askAi(v.pair);
@@ -324,12 +335,12 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       }
       if (!how && v.text >= settings.minText) how = 'совпадает описание';
       if (!how) { markSeen(c); return null; }
-      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair, how }, product: p, original: v.original });
+      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair ? { ...v.pair, th: theirH } : null, how }, product: p, original: v.original });
       await repo.addSuspect(s);
       stats.found++;
       log(`★ Найдена копия ${c.sku} (оригинал ${v.original.sku}): фото ${v.photo} %, текст ${v.text} %, ${how}, продавец «${p.seller}»`);
       const slug = sellerSlug(p.sellerUrl);
-      const sure = v.verdict === 'copy' || how.startsWith('спорное фото, ИИ');
+      const sure = v.verdict === 'copy' || how.startsWith('спорное фото, ИИ') || learned?.kind === 'copy';
       if (sure && slug && !mySlugs.includes(slug) && !newShops.has(slug)) newShops.set(slug, p.seller || slug);
       return s;
     };
@@ -377,6 +388,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         await runList([...more.values()].filter(notSeen), `Магазин «${name}»`);
       }
     }
+    if (stats.learnedSkip || stats.learnedCopy) log(`По вашим прошлым отметкам: пропущено «не копий» ${stats.learnedSkip}, узнано копий ${stats.learnedCopy}`);
     if (ai) { const a = ai.stats(); log(`ИИ: обращений ${a.calls}, токенов ${a.inTok} + ${a.outTok}`); }
   } catch (e) {
     error = e.message;

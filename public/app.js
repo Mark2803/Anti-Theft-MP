@@ -75,6 +75,9 @@ function render() {
     if (last.error) info += `<p class="err">Прогон прервался: ${esc(last.error)}</p>`;
     for (const n of last.notes || []) info += `<p class="note">${esc(n)}</p>`;
   } else if (!r.running) info = state.runMode === 'pc' ? '<p>Робот ещё ни разу не запускался. Он работает с вашего компьютера: ярлык «Антивор» на рабочем столе.</p>' : '<p>Робот ещё ни разу не запускался. Он работает каждую ночь, около 3:00 по Москве, или по кнопке.</p>';
+  // Как часто робот угадывает — по вашим отметкам «Копия / Не копия» (на них он и учится).
+  const q = (state.quality || []).filter((m) => m.yes + m.no > 0);
+  if (q.length) info += `<p class="hint">По вашим отметкам: ${q.map((m) => `«${esc(m.how)}» — копий ${m.yes}, не копий ${m.no}${m.open ? `, ждут ${m.open}` : ''}`).join('; ')}. Робот запоминает ваши решения: такое же фото, отмеченное «не копия», больше не предлагает, а фото подтверждённой копии узнаёт у других SKU.</p>`;
   $('#run-info').innerHTML = info;
   $('#run-now').disabled = !!r.running;
   $('#run-now').hidden = state.runMode === 'pc';

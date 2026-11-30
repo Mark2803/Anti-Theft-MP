@@ -12,6 +12,7 @@ import path from 'node:path';
 import { ROOT, mskDate } from './src/common/env.js';
 import { pgEnv } from './src/common/pg-env.js';
 import { readJson, update } from './src/common/store.js';
+import { decisionStats } from './src/common/learn.js';
 import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
 import { localRepo } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
@@ -133,7 +134,7 @@ async function ozonState() {
   suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
   for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
   const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
-  return { today: mskDate(), runMode: cfg.runMode, sellers, settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  return { today: mskDate(), runMode: cfg.runMode, sellers, quality: decisionStats(suspects), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
