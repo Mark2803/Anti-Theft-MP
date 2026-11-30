@@ -123,7 +123,7 @@ async function readBody(req, limit = 256 * 1024) {
 async function ozonState() {
   const settings = normalizeSettings(await readJson(FILES.settings, DEFAULT_SETTINGS));
   const suspects = Object.values(await readJson(FILES.suspects, {}));
-  const originals = Object.values(await readJson(FILES.originals, {})).map((o) => ({ sku: o.sku, title: o.title, image: o.images?.[0]?.url || '', photos: o.images?.length || 0, updatedAt: o.updatedAt }));
+  const originals = Object.values(await readJson(FILES.originals, {})).map((o) => ({ sku: o.sku, title: o.title, image: o.images?.[0]?.url || '', photos: o.images?.length || 0, updatedAt: o.updatedAt, group: o.group || '' }));
   const runs = (await readJson(FILES.runs, [])).slice(0, 30);
   // Прогон идёт: на сервере — жив процесс; на компьютере — состояние обновлялось последние 3 минуты.
   const pid = scanRunning();

@@ -18,11 +18,18 @@ export const DEFAULT_SETTINGS = {
   deepPagesPerDay: 4,   // плюс «глубокая» порция: ещё N страниц, каждый день следующие
   cycleDays: 5,         // через столько дней глубокая порция начинается сначала
   photoSearch: true,    // искать через «поиск по фото» Ozon — главный способ
-  photoPerSku: 3,       // сколько фото каждой своей карточки загружать в поиск по фото (обложка + слайды)
-  searchByQueries: true, // дополнительно искать по поисковым запросам (названиям)
+  photoPerSku: 6,       // сколько фото каждой группы своих товаров участвуют в поиске по фото (обложка + слайды)
+  photoExtraPerRun: 6,  // обложка каждой группы ищется в каждый прогон; остальных фото — столько за прогон, по кругу
+  photoResultPages: 2,  // сколько страниц выдачи поиска по фото смотреть
+  photoDeepTop: 3,      // первые N товаров выдачи по 2-му, 3-му… фото открывать целиком, даже если обложка другая
+  groups: [],           // ручные группы своих товаров (строка — SKU через пробел); остальные робот группирует сам
+  searchByQueries: false, // дополнительно искать по поисковым запросам (названиям) — по решению Марка 30.11.2026 выключено
   shopMaxPages: 15,     // сколько страниц магазина нарушителя просматривать при полной проверке
+  autoShopScan: true,   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
+  aiJudge: true,        // спорные пары фото показывать дешёвой модели Claude Haiku (нужен ключ ANTHROPIC_API_KEY)
+  aiMaxPerRun: 40,      // не больше стольких обращений к ИИ за прогон
   similarBlocks: true,  // смотреть «Похожие товары» на своих карточках
-  minPhoto: 60,         // с какого совпадения фото (%) считать кандидатом
+  minPhoto: 60,         // без ИИ: спорную пару фото (не «уверенная копия») считать находкой, если совпадение не ниже (новая шкала 30.11.2026)
   minText: 40,          // с какого совпадения описания (%) считать кандидатом
   delayMinSec: 8,       // пауза между страницами Ozon, секунды (случайная в этих пределах)
   delayMaxSec: 15,
@@ -37,9 +44,17 @@ const list = (v, max, re) => [...new Set((Array.isArray(v) ? v : String(v || '')
   .map((x) => String(x).trim()).filter((x) => x && (!re || re.test(x))))].slice(0, max);
 
 // Проверка и приведение настроек из интерфейса.
+// Версия настроек. v2 (30.11.2026): только поиск по фото — запросы выключаются; новая шкала совпадения фото — порог 60.
+export const SETTINGS_VERSION = 2;
+
 export function normalizeSettings(input = {}) {
   const d = DEFAULT_SETTINGS;
+  if (!input || typeof input !== 'object') input = {};
+  if ((Number(input.v) || 1) < 2 && Object.keys(input).length) {
+    input = { ...input, searchByQueries: false, minPhoto: 60, photoPerSku: Math.max(Number(input.photoPerSku) || 0, d.photoPerSku) };
+  }
   const s = {
+    v: SETTINGS_VERSION,
     mySkus: list(input.mySkus ?? d.mySkus, 200, /^\d{5,12}$/),
     mySellers: list(input.mySellers ?? d.mySellers, 20),
     queries: list(input.queries ?? d.queries, 60).map((q) => q.slice(0, 120)),
@@ -48,8 +63,15 @@ export function normalizeSettings(input = {}) {
     cycleDays: clampInt(input.cycleDays, 1, 14, d.cycleDays),
     photoSearch: input.photoSearch === undefined ? d.photoSearch : Boolean(input.photoSearch),
     photoPerSku: clampInt(input.photoPerSku, 1, 10, d.photoPerSku),
+    photoExtraPerRun: clampInt(input.photoExtraPerRun, 0, 40, d.photoExtraPerRun),
+    photoResultPages: clampInt(input.photoResultPages, 1, 5, d.photoResultPages),
+    photoDeepTop: clampInt(input.photoDeepTop, 0, 10, d.photoDeepTop),
+    groups: list(Array.isArray(input.groups) ? input.groups : String(input.groups ?? '').split('\n'), 50).map((g) => g.replace(/[^\d]+/g, ' ').trim()).filter((g) => g.split(' ').length > 1),
     searchByQueries: input.searchByQueries === undefined ? d.searchByQueries : Boolean(input.searchByQueries),
     shopMaxPages: clampInt(input.shopMaxPages, 1, 60, d.shopMaxPages),
+    autoShopScan: input.autoShopScan === undefined ? d.autoShopScan : Boolean(input.autoShopScan),
+    aiJudge: input.aiJudge === undefined ? d.aiJudge : Boolean(input.aiJudge),
+    aiMaxPerRun: clampInt(input.aiMaxPerRun, 0, 300, d.aiMaxPerRun),
     similarBlocks: input.similarBlocks === undefined ? d.similarBlocks : Boolean(input.similarBlocks),
     minPhoto: clampInt(input.minPhoto, 30, 100, d.minPhoto),
     minText: clampInt(input.minText, 10, 100, d.minText),

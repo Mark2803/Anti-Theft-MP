@@ -23,6 +23,8 @@ export function loadConfig() {
     server: c.server || 'https://tea-master-team.ru/management/anti-theft',
     token: c.token || '',
     browser: c.browser || '',
+    // Ключ Claude API для ИИ-проверки спорных фото (необязательно). Можно и переменной ANTHROPIC_API_KEY.
+    aiKey: c.aiKey || '',
     schedule: { enabled: Boolean(c.schedule?.enabled), time: /^\d{2}:\d{2}$/.test(c.schedule?.time || '') ? c.schedule.time : '21:00' },
   };
 }

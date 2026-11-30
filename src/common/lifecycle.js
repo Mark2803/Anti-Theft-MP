@@ -29,6 +29,7 @@ export function newSuspect({ sku, now = new Date(), source, match, product, orig
     photoPercent: match.photo ?? 0,
     textPercent: match.text ?? 0,
     pair: match.pair || null,
+    how: match.how || '',
     source,
     status: 'new',
     foundAt: day,
@@ -39,7 +40,7 @@ export function newSuspect({ sku, now = new Date(), source, match, product, orig
     lastCheckAt: day,
     removedAt: '',
     archived: '',
-    history: [{ at: day, text: `Найдена (${source}): фото ${match.photo ?? 0} %, текст ${match.text ?? 0} %` }],
+    history: [{ at: day, text: `Найдена (${source}): фото ${match.photo ?? 0} %, текст ${match.text ?? 0} %${match.how ? ` — ${match.how}` : ''}` }],
   };
 }
 
@@ -91,8 +92,20 @@ export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {})
   };
   if (check.error) { out.lastCheckError = String(check.error).slice(0, 200); return out; }
   delete out.lastCheckError;
+  // Ложная находка старой версии робота: совпадение было с чужим фото, которое попало в «отпечатки»
+  // своей карточки из блока «Похожие» (исправлено 30.11.2026). Новые, ещё не проверенные Марком —
+  // убираем в «Не копия» с пояснением; решения Марка не трогаем.
+  if (check.falseMatch && s.status === 'new') {
+    out.status = 'dismissed';
+    out.history.push({ at: day, text: `Ложная находка: совпадение было с чужим фото в своей карточке, сейчас фото совпадает на ${check.photoPercent ?? 0} % — робот убрал в «Не копия»` });
+    if (typeof check.photoPercent === 'number') out.photoNow = check.photoPercent;
+    return out;
+  }
   const gone = !check.exists;
-  const photoChanged = check.exists && typeof check.photoPercent === 'number' && s.photoPercent >= minPhoto && check.photoPercent < minPhoto - 10;
+  // Если робот сообщил вердикт сверки — «фото заменили» только когда картинки уже точно разные.
+  const photoChanged = check.exists && (check.verdict
+    ? check.verdict === 'no' && s.photoPercent >= minPhoto
+    : typeof check.photoPercent === 'number' && s.photoPercent >= minPhoto && check.photoPercent < minPhoto - 10);
   if (gone || photoChanged) {
     if (s.state !== 'removed') {
       out.state = 'removed';
@@ -197,7 +210,10 @@ export function sellersSummary(suspects, sellers = {}, now = new Date()) {
   return [...map.values()].map((m) => {
     const s = sellers[m.slug] || {};
     const thief = s.status === 'thief' || (s.status !== 'ok' && m.confirmed + m.complained + m.removed > 0);
-    const due = thief && (s.rescan || !s.lastScan || daysBetween(s.lastScan, today) >= SHOP_RESCAN_DAYS);
-    return { ...m, status: s.status || '', thief, lastScan: s.lastScan || '', scanned: s.scanned || 0, rescan: Boolean(s.rescan), due, note: s.note || '' };
+    // «На контроле» — робот сам нашёл в магазине уверенную копию и проверил его целиком;
+    // дальше магазин перепроверяется раз в неделю, пока Марк не отметит «Не нарушитель».
+    const watch = !thief && s.status === 'watch';
+    const due = (thief || watch) && (s.rescan || !s.lastScan || daysBetween(s.lastScan, today) >= SHOP_RESCAN_DAYS);
+    return { ...m, status: s.status || '', thief, watch, lastScan: s.lastScan || '', scanned: s.scanned || 0, rescan: Boolean(s.rescan), due, note: s.note || '' };
   }).sort((a, b) => b.thief - a.thief || b.total - a.total);
 }

@@ -4,7 +4,9 @@
   "private": true,
   "description": "«Антивор» — поиск копий карточек (фото, инфографика, описание) на Ozon и Wildberries. Инструмент раздела «Менеджмент» сайта tea-master-team.ru",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "AUTH_DISABLED=1 node server.js",
@@ -13,5 +15,8 @@
   },
   "dependencies": {
     "playwright": "1.63.0"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/sdk": "1.14.0"
   }
 }

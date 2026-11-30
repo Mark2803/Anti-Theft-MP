@@ -12,7 +12,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mskDate, daysBetween } from '../common/env.js';
 import { imageHashes, bestImageMatch, textSimilarity, titleSimilarity } from '../common/similarity.js';
-import { newSuspect, needsRecheck, sellersSummary } from '../common/lifecycle.js';
+import { newSuspect, needsRecheck, sellersSummary, sellerSlug } from '../common/lifecycle.js';
+import { groupOriginals, parseGroups, photoPlan, baseTitle } from '../common/groups.js';
+import { makeAiJudge, AI_MODEL } from '../common/ai-judge.js';
 import { extractProducts, extractProduct } from './parse.js';
 import { normalizeSettings, pagesForDay, isMySeller } from './settings.js';
 import { OzonClient, BlockedError } from './client.js';
@@ -21,7 +23,7 @@ import { localRepo } from './repo.js';
 
 // repo — откуда данные (localRepo / remoteRepo); clientOptions — настройки браузера;
 // lockFile/logFile — свои файлы на этом компьютере; where — подпись в журнале.
-export async function main({ repo = localRepo(), clientOptions = {}, lockFile = FILES.lock, logFile = FILES.log, where = 'сервер' } = {}) {
+export async function main({ repo = localRepo(), clientOptions = {}, lockFile = FILES.lock, logFile = FILES.log, where = 'сервер', aiKey = process.env.ANTHROPIC_API_KEY || '', makeClient = (o) => new OzonClient(o) } = {}) {
   mkdirSync(path.dirname(lockFile), { recursive: true });
   if (scanRunning(lockFile)) { console.log('Прогон уже идёт — второй не запускаю.'); return { error: 'уже идёт' }; }
   writeFileSync(lockFile, String(process.pid));
@@ -39,7 +41,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
   };
 
   const startedAt = new Date().toISOString();
-  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, returned: 0 };
+  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, returned: 0, ai: 0 };
   const notes = [];
   let error = '';
   let client = null;
@@ -72,10 +74,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const { top: topP, deep: deepP } = pagesForDay(settings, new Date());
     const rechecks = Object.values(suspects).filter((x) => needsRecheck(x, new Date())).length;
     est = settings.mySkus.length * (settings.similarBlocks ? 3 : 1) + rechecks
-      + (settings.photoSearch ? settings.mySkus.length * settings.photoPerSku : 0)
+      + (settings.photoSearch ? (settings.mySkus.length + settings.photoExtraPerRun) * settings.photoResultPages : 0)
       + (settings.searchByQueries ? settings.queries.length * (topP.length + deepP.length) : 0) + 30;
 
-    client = new OzonClient({
+    client = makeClient({
       delayMinSec: settings.delayMinSec, delayMaxSec: settings.delayMaxSec, maxPages: settings.maxPagesPerRun,
       blockPauseMin: Number(process.env.BLOCK_PAUSE_MIN || 40), proxy: process.env.OZON_PROXY || '', log,
       debugDir: path.join(path.dirname(logFile), 'debug'), chromePath: process.env.CHROME_PATH || '',
@@ -90,6 +92,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const similarPool = new Map();
     const mine = new Set(settings.mySkus);
     const mySlugs = []; // свой магазин — узнаём по своим карточкам, его товары копиями не считаются
+    // Отпечаток фото годится из прошлого прогона, только если в нём есть картинки 32×32 и цвет (новая сверка).
+    const fullHash = (h) => h && h.g && h.gm && h.gc && h.c;
     setStage(1, 'Свои карточки', settings.mySkus.length);
     for (const [k, sku] of settings.mySkus.entries()) {
       stage.done = k;
@@ -102,30 +106,37 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       const images = [];
       for (const url of p.images.slice(0, 15)) {
         let h = known.get(url);
-        if (!h) { try { h = imageHashes(await client.imagePixels(await client.imageBytes(url))); } catch (e) { log(`  фото не прочиталось: ${e.message}`); } }
+        if (!fullHash(h)) { try { h = imageHashes(await client.imagePixels(await client.imageBytes(url))); } catch (e) { log(`  фото не прочиталось: ${e.message}`); h = null; } }
         if (h) images.push({ url, h });
       }
       originals[sku] = { sku, title: p.title, description: p.description || old.description || '', images: images.length ? images : old.images, updatedAt: startedAt };
-      log(`Своя карточка ${sku}: ${images.length} фото, «${p.title.slice(0, 60)}»${p.seller ? `, магазин «${p.seller}»` : ''}`);
+      log(`Своя карточка ${sku}: ${images.length} фото, «${p.title.slice(0, 60)}»${p.seller ? `, магазин «${p.seller}»` : ''}${p.foreignDropped ? ` (отброшено чужих фото со страницы: ${p.foreignDropped})` : ''}`);
       if (p.sellerSlug && !mySlugs.includes(p.sellerSlug.toLowerCase())) { mySlugs.push(p.sellerSlug.toLowerCase()); log(`Свой магазин на Ozon: ${p.sellerUrl}`); }
       if (settings.similarBlocks) {
         for (const j of pages) for (const x of extractProducts(j)) if (!mine.has(x.sku) && !similarPool.has(x.sku)) similarPool.set(x.sku, x);
       }
     }
     const fresh = Object.fromEntries(Object.entries(originals).filter(([k]) => settings.mySkus.includes(k)));
-    await repo.saveOriginals(fresh);
     const origList = Object.values(fresh).filter((o) => o.images?.length);
     if (!origList.length) throw new Error('Не прочиталась ни одна своя карточка — сравнивать не с чем');
+    // Группы: товары, которые отличаются только весом, — одна группа, ищем по фото одного из них.
+    const groups = groupOriginals(origList, parseGroups(settings.groups));
+    for (const g of groups) for (const sku of g.skus) if (fresh[sku]) fresh[sku].group = g.rep;
+    await repo.saveOriginals(fresh);
+    log(`Групп своих товаров: ${groups.length} (из ${origList.length} карточек)${groups.filter((g) => g.skus.length > 1).map((g) => `; «${g.title.slice(0, 40)}»: ${g.skus.join(', ')}`).join('')}`);
     const allMine = origList.flatMap((o) => o.images.map((i) => ({ ...i, sku: o.sku })));
 
+    // Лучшее совпадение карточки с каждым своим оригиналом: сначала по вердикту сверки, затем по проценту.
+    const RANK = { copy: 2, maybe: 1, no: 0 };
     const judge = (product, hashed) => {
       let best = null;
       for (const o of origList) {
         const m = bestImageMatch(o.images, hashed);
         const photo = m?.percent ?? 0;
+        const verdict = m?.verdict || 'no';
         const text = product.description ? textSimilarity(o.description, product.description) : 0;
-        const score = Math.max(photo, text);
-        if (!best || score > best.score) best = { original: o, photo, text, score, pair: m ? { mine: m.mine, theirs: m.theirs } : null };
+        const key = RANK[verdict] * 1000 + Math.max(photo, text);
+        if (!best || key > best.key) best = { original: o, photo, text, verdict, key, pair: m ? { mine: m.mine, theirs: m.theirs } : null };
       }
       return best;
     };
@@ -137,22 +148,41 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       return out;
     };
 
+    // ИИ-помощник для спорных пар (если есть ключ). Без ключа — робот работает только алгоритмом.
+    const ai = settings.aiJudge ? await makeAiJudge({ apiKey: aiKey, maxCalls: settings.aiMaxPerRun, log }) : null;
+    if (ai) log(`ИИ-проверка спорных пар включена (${AI_MODEL}, не больше ${settings.aiMaxPerRun} обращений)`);
+    const askAi = async (pair) => {
+      if (!ai || !pair?.mine || !pair?.theirs) return null;
+      try {
+        const [a, b] = await Promise.all([client.imageBytes(pair.mine), client.imageBytes(pair.theirs)]);
+        return await ai(await client.thumbJpeg(a), await client.thumbJpeg(b), `${pair.mine}|${pair.theirs}`);
+      } catch (e) { if (e instanceof BlockedError) throw e; return null; }
+    };
+
     // --- 2. Перепроверка найденных ---
     const now = new Date();
     const toRecheck = Object.values(suspects).filter((x) => needsRecheck(x, now));
     setStage(2, 'Перепроверка найденных копий', toRecheck.length);
+    let falseCleared = 0;
     for (const [k, s] of toRecheck.entries()) {
       stage.done = k;
       await progress(`Перепроверка: ${s.sku}`);
       let check;
       try {
-        const { pages } = await client.productPages(s.sku, 0);
+        const known = String(s.url || '').replace(/^https:\/\/www\.ozon\.ru/, '');
+        const { pages } = await client.productPages(s.sku, 0, /\/product\/[^/]*-\d+\/?$/.test(known) ? known : '');
         const p = pages[0]?.notFound ? { exists: false } : extractProduct(pages, s.sku);
         check = { exists: p.exists };
         if (p.exists) {
-          const o = originals[s.originalSku];
+          const o = fresh[s.originalSku] || originals[s.originalSku];
           const hashed = await hashAll(p.images, 10);
-          if (o?.images?.length && hashed.length) check.photoPercent = bestImageMatch(o.images, hashed)?.percent ?? 0;
+          if (o?.images?.length && hashed.length) {
+            const m = bestImageMatch(o.images, hashed);
+            check.photoPercent = m?.percent ?? 0;
+            check.verdict = m?.verdict || 'no';
+            // Старая находка, где «моё» фото было чужим (его больше нет в своей карточке), и сейчас не копия.
+            if (s.status === 'new' && s.pair?.mine && !o.images.some((i) => i.url === s.pair.mine) && check.verdict !== 'copy') check.falseMatch = true;
+          }
         }
       } catch (e) {
         if (e instanceof BlockedError) throw e;
@@ -160,55 +190,69 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       }
       const next = await repo.recheck(s.sku, check, settings.minPhoto);
       stats.rechecked++;
-      if (s.state !== 'removed' && next?.state === 'removed') { stats.removed++; log(`✔ Удалена: ${s.sku}`); }
+      if (check.falseMatch && next?.status === 'dismissed') { falseCleared++; log(`  ложная находка убрана: ${s.sku}`); }
+      else if (s.state !== 'removed' && next?.state === 'removed') { stats.removed++; log(`✔ Удалена: ${s.sku}`); }
       if (s.state === 'removed' && next?.state === 'active') { stats.returned++; log(`! Вернулась в продажу: ${s.sku}`); }
     }
+    if (falseCleared) { notes.push(`Убрано ложных находок старой версии: ${falseCleared}`); log(`Ложных находок старой версии убрано: ${falseCleared}`); }
 
     // --- 3. Кандидаты ---
     const cands = new Map();
-    const add = (x, source) => {
-      if (mine.has(x.sku) || suspects[x.sku]) return;
-      const c = cands.get(x.sku) || { sku: x.sku, title: x.title, images: x.images, path: x.path || '', sources: new Set() };
+    const done = new Set(); // уже проверенные в этом прогоне
+    const add = (x, source, extra = {}) => {
+      if (mine.has(x.sku) || suspects[x.sku] || done.has(x.sku)) return;
+      const c = cands.get(x.sku) || { sku: x.sku, title: x.title, images: x.images, path: x.path || '', sources: new Set(), rank: 999, photoK: 99 };
       if (!c.images.length && x.images.length) c.images = x.images;
       if (!c.path && x.path) c.path = x.path;
       c.sources.add(source);
+      if (extra.rank) c.rank = Math.min(c.rank, extra.rank);
+      if (extra.photoK !== undefined) c.photoK = Math.min(c.photoK, extra.photoK);
       cands.set(x.sku, c);
     };
-    // Магазины нарушителей (идея Марка 28.11.2026): копии обычно продаёт небольшое число магазинов.
-    // Магазин, где Марк подтвердил копию (или отметил нарушителем), проверяется целиком —
-    // все его товары, — и потом раз в неделю, чтобы ловить новые копии.
-    const shops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.thief && x.due && !mySlugs.includes(x.slug));
+    // Все товары магазина (до shopMaxPages страниц). Ответ — сколько товаров нашли.
+    const scanShop = async (slug, name, addTo) => {
+      let count = 0;
+      const got = new Set();
+      for (let n = 1; n <= settings.shopMaxPages; n++) {
+        await progress(`Магазин «${name}», страница ${n}`);
+        const j = await client.pageJson(`/seller/${slug}/${n > 1 ? `?page=${n}` : ''}`);
+        const found = j.notFound ? [] : extractProducts(j);
+        if (n === 1 && !found.length) log(`  магазин ${slug}: товаров на странице не нашёл (виджеты: ${Object.keys(j.widgetStates || {}).slice(0, 12).join(', ') || 'нет'})`);
+        let fresh = 0;
+        for (const x of found) { if (!got.has(x.sku)) { got.add(x.sku); count++; fresh++; } addTo(x, `магазин «${name}»`); }
+        if (found.length < 5 || !fresh) break;
+      }
+      return count;
+    };
+    // Магазины нарушителей и «на контроле» (идея Марка 28.11 и 30.11.2026): копии продаёт небольшое
+    // число магазинов. Такой магазин проверяется целиком — все его товары — раз в неделю.
+    const shops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.due && !mySlugs.includes(x.slug));
     setStage(3, 'Магазины нарушителей', shops.length);
     est += shops.length * 3;
-    const shopOf = new Map(); // sku → slug магазина-нарушителя
+    const scannedShops = new Set();
     for (const [k, shop] of shops.entries()) {
       stage.done = k;
-      let count = 0;
-      for (let n = 1; n <= settings.shopMaxPages; n++) {
-        await progress(`Магазин «${shop.name}», страница ${n}`);
-        const j = await client.pageJson(`/seller/${shop.slug}/${n > 1 ? `?page=${n}` : ''}`);
-        const found = j.notFound ? [] : extractProducts(j);
-        if (n === 1 && !found.length) log(`  магазин ${shop.slug}: товаров на странице не нашёл (виджеты: ${Object.keys(j.widgetStates || {}).slice(0, 12).join(', ') || 'нет'})`);
-        for (const x of found) { if (!shopOf.has(x.sku)) count++; shopOf.set(x.sku, shop.slug); add(x, `магазин «${shop.name}»`); }
-        if (found.length < 5) break;
-      }
-      log(`Магазин нарушителя «${shop.name}»: товаров ${count}`);
+      const count = await scanShop(shop.slug, shop.name, add);
+      scannedShops.add(shop.slug);
+      log(`Магазин ${shop.thief ? 'нарушителя' : 'на контроле'} «${shop.name}»: товаров ${count}`);
       await repo.saveSeller(shop.slug, { name: shop.name, lastScan: mskDate(now), scanned: count, rescan: false });
     }
 
-    // Главный способ — поиск по фото: каждое из первых N фото каждой своей карточки.
-    const photoJobs = settings.photoSearch ? origList.flatMap((o) => o.images.slice(0, settings.photoPerSku).map((img, k) => ({ o, img, k }))) : [];
+    // Главный способ — поиск по фото. По одной группе своих товаров: обложка — каждый прогон,
+    // остальные фото — по очереди (photoExtraPerRun за прогон).
+    const photoJobs = settings.photoSearch ? photoPlan(groups, settings, now) : [];
     setStage(4, 'Поиск похожих по фото', photoJobs.length);
     let photoOk = true;
     for (const [k, job] of photoJobs.entries()) {
       if (!photoOk) break;
       stage.done = k;
-      await progress(`Поиск по фото: ${job.o.sku}, фото ${job.k + 1}`);
+      const label = `${job.group.rep}${job.group.skus.length > 1 ? ` (группа из ${job.group.skus.length})` : ''}, ${job.k ? `фото ${job.k + 1}` : 'обложка'}`;
+      await progress(`Поиск по фото: ${label}`);
       try {
-        const found = await client.photoSearch(await client.imageBytes(job.img.url), job.img.url);
+        const found = await client.photoSearch(await client.imageBytes(job.img.url), job.img.url, settings.photoResultPages);
         if (!found) { photoOk = false; notes.push('Поиск по фото Ozon не сработал — подробности в журнале'); log('! Поиск по фото не сработал — подробности выше, остальные способы продолжаю'); break; }
-        found.forEach((x) => add(x, 'по фото'));
-        log(`Поиск по фото (${job.o.sku}, фото ${job.k + 1}): ${found.length} товаров`);
+        found.forEach((x) => add(x, 'по фото', { rank: x.rank, photoK: job.k }));
+        log(`Поиск по фото (${label}): ${found.length} товаров`);
       } catch (e) {
         if (e instanceof BlockedError) throw e;
         photoOk = false; notes.push(`Поиск по фото: ${e.message}`); log(`! Поиск по фото: ${e.message}`);
@@ -216,7 +260,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     }
 
     for (const x of similarPool.values()) add(x, 'похожие');
-    log(`«Похожие товары» на своих карточках: ${similarPool.size}`);
+    if (settings.similarBlocks) log(`«Похожие товары» на своих карточках: ${similarPool.size}`);
     setStage(4, 'Поиск по запросам', settings.searchByQueries ? settings.queries.length : 0);
 
     const { top, deep, dayIndex } = pagesForDay(settings, now);
@@ -234,45 +278,105 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
 
     // --- 4. Отсев и подробная проверка ---
     const today = mskDate(now);
-    const todo = [...cands.values()].filter((c) => {
-      const s = seen[c.sku];
-      return !(s && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
-    });
-    stats.candidates = todo.length;
-    setStage(5, 'Подробная проверка кандидатов', todo.length);
-    est = (client?.pages || 0) + Math.ceil(todo.length * 0.35) * 2 + 2;
-    log(`Кандидатов: ${cands.size}, новых для проверки: ${todo.length}`);
-    const origTitles = origList.map((o) => o.title);
+    const origTitles = origList.map((o) => baseTitle(o.title));
     let seenNew = {};
-    const markSeen = (c) => { seenNew[c.sku] = { img: c.images[0] || '', at: today }; };
+    const markSeen = (c) => { seenNew[c.sku] = { img: c.images[0] || '', at: today, v: 2 }; };
     const flushSeen = async () => { if (Object.keys(seenNew).length) { await repo.saveSeen(seenNew); seenNew = {}; } };
+    const newShops = new Map(); // магазины с уверенной копией из этого прогона → проверить целиком
 
-    for (const [i, c] of todo.entries()) {
-      stage.done = i;
-      await progress(`Проверка ${i + 1} из ${todo.length}`);
-      const strongSource = c.sources.has('похожие') || c.sources.has('по фото') || [...c.sources].some((x) => x.startsWith('магазин'));
-      const tile = await hashAll(c.images, 4);
-      const quick = tile.length ? bestImageMatch(allMine, tile)?.percent ?? 0 : 0;
-      const titleSim = Math.max(0, ...origTitles.map((t) => titleSimilarity(t, c.title)));
-      if (quick < settings.minPhoto - 15 && titleSim < 50 && !(strongSource && quick >= settings.minPhoto - 30)) { markSeen(c); continue; }
+    // Одна карточка-кандидат: быстрый отсев по фото из выдачи, при подозрении — карточка целиком.
+    const checkCandidate = async (c) => {
+      done.add(c.sku);
+      const fromPhoto = c.sources.has('по фото');
+      const fromShop = [...c.sources].some((x) => x.startsWith('магазин'));
+      const fromQuery = [...c.sources].some((x) => x.startsWith('запрос'));
+      const tile = await hashAll(c.images, 6);
+      const quick = tile.length ? bestImageMatch(allMine, tile) : null;
+      const titleSim = Math.max(0, ...origTitles.map((t) => titleSimilarity(t, baseTitle(c.title))));
+      const open = (quick && quick.verdict !== 'no')
+        // По 2-му, 3-му… фото: обложка в выдаче может быть своя у вора — верх выдачи смотрим целиком.
+        || (fromPhoto && c.photoK > 0 && c.rank <= settings.photoDeepTop)
+        // Магазин вора: товары нашей тематики открываем целиком — вор мог взять не обложку.
+        || (fromShop && titleSim >= 30)
+        // По запросам — только похожие названия (возможна копия описания).
+        || (fromQuery && titleSim >= 50);
+      if (!open) { markSeen(c); return null; }
 
       stats.detailed++;
       const { pages, path: realPath } = await client.productPages(c.sku, 1, c.path);
-      if (pages[0]?.notFound) { markSeen(c); continue; }
+      if (pages[0]?.notFound) { markSeen(c); return null; }
       const p = extractProduct(pages, c.sku);
       p.link = realPath;
-      if (!p.exists || isMySeller(settings, p, mySlugs)) { markSeen(c); continue; }
+      if (!p.exists || isMySeller(settings, p, mySlugs)) { markSeen(c); return null; }
       const hashed = await hashAll(p.images, 12);
       const v = judge(p, hashed);
-      if (v && (v.photo >= settings.minPhoto || v.text >= settings.minText)) {
-        const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair }, product: p, original: v.original });
-        await repo.addSuspect(s);
-        stats.found++;
-        log(`★ Найдена копия ${c.sku} (оригинал ${v.original.sku}): фото ${v.photo} %, текст ${v.text} %, продавец «${p.seller}»`);
-      } else markSeen(c);
-      if (i % 10 === 9) await flushSeen();
+      if (!v) { markSeen(c); return null; }
+      let how = '';
+      if (v.verdict === 'copy') how = 'фото совпадает уверенно';
+      else if (v.verdict === 'maybe') {
+        const a = await askAi(v.pair);
+        if (a) {
+          stats.ai = (stats.ai || 0) + 1;
+          if (a.copy && a.confidence >= 60) how = `спорное фото, ИИ: копия (${a.confidence} %)`;
+          else log(`  ${c.sku}: спорное фото, ИИ: не копия (${a.confidence} %)`);
+        } else if (v.photo >= settings.minPhoto) how = 'спорное фото — проверьте глазами';
+      }
+      if (!how && v.text >= settings.minText) how = 'совпадает описание';
+      if (!how) { markSeen(c); return null; }
+      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair, how }, product: p, original: v.original });
+      await repo.addSuspect(s);
+      stats.found++;
+      log(`★ Найдена копия ${c.sku} (оригинал ${v.original.sku}): фото ${v.photo} %, текст ${v.text} %, ${how}, продавец «${p.seller}»`);
+      const slug = sellerSlug(p.sellerUrl);
+      const sure = v.verdict === 'copy' || how.startsWith('спорное фото, ИИ');
+      if (sure && slug && !mySlugs.includes(slug) && !newShops.has(slug)) newShops.set(slug, p.seller || slug);
+      return s;
+    };
+
+    const runList = async (list, title) => {
+      setStage(5, title, list.length);
+      for (const [i, c] of list.entries()) {
+        stage.done = i;
+        await progress(`${title}: ${i + 1} из ${list.length}`);
+        await checkCandidate(c);
+        if (i % 10 === 9) await flushSeen();
+      }
+      await flushSeen();
+    };
+    const notSeen = (c) => {
+      // v: 2 — проверено новой сверкой фото (30.11.2026); старые отметки проверяем заново (это дёшево:
+      // сначала только фото из выдачи, карточка открывается лишь при подозрении).
+      const s = seen[c.sku];
+      return !(s && s.v === 2 && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
+    };
+    // Сначала самые многообещающие: из поиска по фото (по месту в выдаче), потом магазины, потом остальное.
+    const order = (c) => (c.sources.has('по фото') ? c.rank : 500) + ([...c.sources].some((x) => x.startsWith('магазин')) ? 0 : 100);
+    const todo = [...cands.values()].filter(notSeen).sort((a, b) => order(a) - order(b));
+    stats.candidates = todo.length;
+    est = (client?.pages || 0) + Math.ceil(todo.length * 0.35) * 2 + 2;
+    log(`Кандидатов: ${cands.size}, новых для проверки: ${todo.length}`);
+    await runList(todo, 'Подробная проверка кандидатов');
+
+    // Нашли уверенную копию → сразу весь магазин этого продавца (и потом раз в неделю).
+    if (settings.autoShopScan) {
+      const known = Object.fromEntries(sellersSummary(Object.values(suspects), sellersData, now).map((x) => [x.slug, x]));
+      const queue = [...newShops.entries()].filter(([slug]) => !scannedShops.has(slug) && known[slug]?.status !== 'ok'
+        && !(known[slug]?.lastScan && daysBetween(known[slug].lastScan, today) < 7)).slice(0, 3);
+      for (const [slug, name] of queue) {
+        const more = new Map();
+        const count = await scanShop(slug, name, (x, source) => {
+          if (mine.has(x.sku) || suspects[x.sku] || done.has(x.sku)) return;
+          if (!more.has(x.sku)) more.set(x.sku, { sku: x.sku, title: x.title, images: x.images, path: x.path || '', sources: new Set([source]), rank: 999, photoK: 99 });
+        });
+        scannedShops.add(slug);
+        const status = sellersData[slug]?.status;
+        await repo.saveSeller(slug, { name, lastScan: today, scanned: count, rescan: false, ...(status ? {} : { status: 'watch' }) });
+        log(`Магазин «${name}» взят на контроль: товаров ${count}, проверяю их`);
+        notes.push(`Магазин «${name}» взят на контроль`);
+        await runList([...more.values()].filter(notSeen), `Магазин «${name}»`);
+      }
     }
-    await flushSeen();
+    if (ai) { const a = ai.stats(); log(`ИИ: обращений ${a.calls}, токенов ${a.inTok} + ${a.outTok}`); }
   } catch (e) {
     error = e.message;
     log(`ОШИБКА: ${e.message}`);

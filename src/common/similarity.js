@@ -56,28 +56,160 @@ export function hamming(a, b) {
   return d;
 }
 
-// Отпечатки одной картинки: { p, pc, d } (из ответа браузера { g32, g32c, g9 }).
+// Серую картинку 32×32 храним компактно — строкой base64 (1024 байта → ~1,4 КБ).
+export function packGray(arr) {
+  if (!arr) return '';
+  return Buffer.from(Uint8Array.from(arr, (v) => Math.max(0, Math.min(255, Math.round(v))))).toString('base64');
+}
+export function unpackGray(s) {
+  if (!s) return null;
+  return Array.from(Buffer.from(s, 'base64'));
+}
+
+// Отпечатки одной картинки (из ответа браузера { g32, g32c, g9, rgb4 }):
+//  p, pc, d — хэши (быстрый отсев);
+//  g, gm, gc — сама картинка 32×32 в сером: целиком, без 5 % и без 10 % по краям — для точной
+//             сверки (так совпадают копии, которые обрезали или посадили в рамку);
+//  c        — средние цвета сетки 4×4 (48 чисел) — отличает «тёмный чай на тёмном фоне» от другого.
 export function imageHashes(px) {
-  return { p: pHash(px.g32), pc: pHash(px.g32c), d: dHash(px.g9) };
+  const out = { p: pHash(px.g32), pc: pHash(px.g32c), d: dHash(px.g9) };
+  if (px.g32) out.g = packGray(px.g32);
+  if (px.g32c) out.gc = packGray(px.g32c);
+  if (px.g32m) out.gm = packGray(px.g32m);
+  if (px.rgb4?.length === 48) out.c = packGray(px.rgb4);
+  return out;
 }
 
 // Расстояние 0 → 100 %, 32 бита (как у двух случайных картинок) → 0 %.
 export const hamToPercent = (h) => Math.max(0, Math.round((1 - h / 32) * 100));
 
-// Лучшее совпадение двух картинок: минимальное расстояние по трём отпечаткам.
-export function compareHashes(a, b) {
-  const p = Math.min(hamming(a.p, b.p), hamming(a.pc, b.pc), hamming(a.p, b.pc), hamming(a.pc, b.p));
-  const d = hamming(a.d, b.d);
-  return { p, d, percent: Math.max(hamToPercent(p), hamToPercent(d + 2)) };
+// Корреляция двух серых картинок (−1…1). Одинаковый снимок, пережатый, чуть светлее
+// или с другим логотипом в углу, даёт 0,85–1; другой снимок похожего товара — обычно меньше 0,6.
+export function correlation(a, b) {
+  if (!a || !b || a.length !== b.length) return 0;
+  const n = a.length;
+  let ma = 0; let mb = 0;
+  for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+  ma /= n; mb /= n;
+  let sab = 0; let saa = 0; let sbb = 0;
+  for (let i = 0; i < n; i++) { const x = a[i] - ma; const y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  if (saa < 1e-6 || sbb < 1e-6) return saa < 1e-6 && sbb < 1e-6 ? 1 : 0;
+  return sab / Math.sqrt(saa * sbb);
 }
 
-// Лучшая пара «моё фото — их фото». mine/theirs — [{ url, h }].
+// «Устойчивая» корреляция: обе картинки приводим к одной яркости и контрасту (целиком), делим на
+// 16 кусков 8×8 и считаем, насколько совпадает каждый кусок. Худшую четверть кусков отбрасываем:
+// чужой логотип, наклейка «хит» или новая надпись в углу не портят сравнение. Однотонные в обеих
+// картинках куски (белый фон) не считаем — иначе любые два товара на белом фоне «похожи».
+// Ответ −1…1 (как корреляция) или null, если узора слишком мало.
+export function robustCorrelation(a, b) {
+  if (!a || !b || a.length !== 1024 || b.length !== 1024) return null;
+  const z = (v) => {
+    let m = 0; for (const x of v) m += x; m /= v.length;
+    let sd = 0; for (const x of v) sd += (x - m) ** 2; sd = Math.sqrt(sd / v.length);
+    return sd < 1e-6 ? null : v.map((x) => (x - m) / sd);
+  };
+  const za = z(a); const zb = z(b);
+  if (!za || !zb) return null;
+  const blocks = [];
+  for (let by = 0; by < 4; by++) for (let bx = 0; bx < 4; bx++) {
+    let d = 0; let va = 0; let vb = 0; let ma = 0; let mb = 0;
+    const idx = [];
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) idx.push((by * 8 + y) * 32 + bx * 8 + x);
+    for (const i of idx) { ma += a[i]; mb += b[i]; d += (za[i] - zb[i]) ** 2; }
+    ma /= 64; mb /= 64;
+    for (const i of idx) { va += (a[i] - ma) ** 2; vb += (b[i] - mb) ** 2; }
+    const flat = Math.sqrt(va / 64) < 6 && Math.sqrt(vb / 64) < 6;
+    if (flat && Math.abs(ma - mb) < 20) continue; // одинаковый фон в обеих — не говорит ни о чём
+    blocks.push(d / 64);
+  }
+  if (blocks.length < 6) return null;
+  blocks.sort((x, y) => x - y);
+  const kept = blocks.slice(0, Math.ceil(blocks.length * 0.75));
+  const msd = kept.reduce((s, x) => s + x, 0) / kept.length;
+  return Math.max(-1, 1 - msd / 2);
+}
+
+// Зеркальное отражение картинки 32×32 (воры иногда отражают фото).
+export function mirror32(g) {
+  if (!g || g.length !== 1024) return null;
+  const out = new Array(1024);
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) out[y * 32 + x] = g[y * 32 + 31 - x];
+  return out;
+}
+
+// Зеркальная сетка цветов 4×4 (по 3 числа на клетку).
+function mirrorColors(c) {
+  const out = [];
+  for (let y = 0; y < 4; y++) for (let x = 3; x >= 0; x--) out.push(...c.slice((y * 4 + x) * 3, (y * 4 + x) * 3 + 3));
+  return out;
+}
+
+// Средняя разница цветов сетки 4×4, 0 (одинаково) … 255.
+export function colorDistance(a, b) {
+  if (!a || !b || a.length !== b.length) return null;
+  let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+  return s / a.length;
+}
+
+// Сравнение двух картинок. Ответ: { p, d, corr, color, percent, verdict }.
+//  verdict: 'copy'  — это та же картинка (уверенно);
+//           'maybe' — похоже, нужна проверка (ИИ или глаза Марка);
+//           'no'    — разные картинки.
+// Раньше решали только по 64-битным хэшам — у тёмных фото чая похожей компоновки они
+// часто «совпадают» на 60–70 %. Теперь хэш — только подсказка, а решение — по сверке самих
+// картинок 32×32 (обычной и «устойчивой» корреляцией, в том числе зеркально) и по цвету.
+// Пороги подобраны на фото со скриншота Марка (30.11.2026): разные товары дают не больше 0,77,
+// одна и та же картинка с логотипом, обрезкой, рамкой, пережатием — 0,85 и выше.
+export const COPY = { corr: 0.86, maybeCorr: 0.7, color: 45 };
+export function compareImages(a, b) {
+  const p = Math.min(hamming(a.p, b.p), hamming(a.pc, b.pc), hamming(a.p, b.pc), hamming(a.pc, b.p));
+  const d = hamming(a.d, b.d);
+  const hashPct = Math.max(hamToPercent(p), hamToPercent(d + 2));
+  const ga = unpackGray(a.g); const gb = unpackGray(b.g);
+  if (!ga || !gb) {
+    // Старые отпечатки без картинки 32×32 — решаем по хэшу, но строже, чем раньше.
+    const verdict = p <= 6 ? 'copy' : p <= 12 ? 'maybe' : 'no';
+    return { p, d, corr: null, color: null, percent: hashPct, verdict };
+  }
+  // Все сочетания «края обрезаны на 0 / 5 / 10 %» у обеих картинок, плюс зеркально.
+  const va = [ga, unpackGray(a.gm), unpackGray(a.gc)].filter(Boolean);
+  const vb = [gb, unpackGray(b.gm), unpackGray(b.gc)].filter(Boolean);
+  let corr = -1;
+  for (const x of va) for (const y0 of vb) for (const y of [y0, mirror32(y0)]) {
+    // «Устойчивая» оценка может только подтянуть обычную, но не больше чем на 0,25: отбрасывание
+    // худших кусков слегка завышает похожесть и у совсем разных картинок.
+    const c = correlation(x, y); const r = robustCorrelation(x, y);
+    corr = Math.max(corr, c, r === null ? -1 : Math.min(r, c + 0.25));
+  }
+  const ca = unpackGray(a.c); const cb = unpackGray(b.c);
+  const color = ca && cb ? Math.min(colorDistance(ca, cb), colorDistance(ca, mirrorColors(cb))) : null;
+  const colorOff = color !== null && color > COPY.color;
+  let verdict = 'no';
+  // Хэш тоже должен быть хоть немного согласен (или картинки совпали почти полностью — например, зеркально).
+  if (corr >= COPY.corr && !colorOff && (p <= 20 || corr >= 0.95)) verdict = 'copy';
+  else if (corr >= COPY.maybeCorr || (p <= 6 && !colorOff)) verdict = 'maybe';
+  // Процент для Марка: 0,5 → 0 %, 1 → 100 %; «не копия» не выше 49 %.
+  let percent = Math.max(0, Math.min(100, Math.round(((corr - 0.5) / 0.5) * 100)));
+  if (verdict === 'no') percent = Math.min(percent, 49);
+  if (verdict === 'maybe') percent = Math.min(percent, 79);
+  if (verdict === 'copy') percent = Math.max(percent, 80);
+  return { p, d, corr: Math.round(corr * 100) / 100, color: color === null ? null : Math.round(color), percent, verdict };
+}
+
+// Для старых вызовов: только процент и расстояния.
+export function compareHashes(a, b) { return compareImages(a, b); }
+
+const RANK = { copy: 2, maybe: 1, no: 0 };
+// Лучшая пара «моё фото — их фото». mine/theirs — [{ url, h }]. Лучшая — по вердикту, затем по проценту.
 export function bestImageMatch(mine, theirs) {
   let best = null;
   for (const m of mine) for (const t of theirs) {
     if (!m.h || !t.h) continue;
-    const c = compareHashes(m.h, t.h);
-    if (!best || c.percent > best.percent) best = { ...c, mine: m.url, theirs: t.url };
+    const c = compareImages(m.h, t.h);
+    if (!best || RANK[c.verdict] > RANK[best.verdict] || (RANK[c.verdict] === RANK[best.verdict] && c.percent > best.percent)) {
+      best = { ...c, mine: m.url, theirs: t.url, mineSku: m.sku };
+    }
   }
   return best;
 }

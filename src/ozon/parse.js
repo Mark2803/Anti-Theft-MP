@@ -115,11 +115,24 @@ export function extractProduct(pages, sku) {
       }
     }
   }
-  // Запасной путь: фото товара лежат в /s3/multimedia-…
-  if (!imgs.size) for (const json of pages) for (const { value } of widgets(json)) {
+  // Фото ЧУЖИХ товаров на этой же странице («Похожие», «Рекомендуем», «С этим покупают»).
+  // Раньше они могли попасть в фото карточки: тогда своя карточка «содержала» чужие фото,
+  // и любой товар из «Похожих» давал «фото 100 %» (ошибка, найденная 30.11.2026 по скриншоту Марка).
+  const foreign = new Set();
+  // Виджеты самой карточки (галерея, выбор веса/вкуса) не считаем: там бывают ссылки на свои же
+  // варианты товара с теми же фото.
+  for (const json of pages) for (const x of extractProducts(json)) {
+    if (x.sku !== out.sku && !/gallery|aspect|variant|heading/i.test(x.widget)) x.images.forEach((u) => foreign.add(u));
+  }
+  const galleryFound = imgs.size > 0;
+  // Запасной путь — только первая часть страницы (там галерея), только /s3/multimedia-…
+  if (!imgs.size && pages[0]) for (const { value } of widgets(pages[0])) {
     for (const u of collectImages(value, new Set())) if (/multimedia/.test(u)) imgs.add(u);
   }
-  out.images = [...imgs].slice(0, 30);
+  let clean = [...imgs].filter((u) => !foreign.has(u));
+  if (!clean.length && galleryFound) clean = [...imgs]; // галерея целиком «чужая» — так не бывает, верим галерее
+  out.images = clean.slice(0, 30);
+  out.foreignDropped = imgs.size - out.images.length;
   out.description = desc.join('\n').replace(/\s+\n/g, '\n').slice(0, 20000);
   if (out.images.length) out.exists = true;
   return out;

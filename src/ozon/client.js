@@ -32,7 +32,21 @@ export function pagePixels(page, bytes) {
         for (let i = 0; i < w * h; i++) out[i] = Math.round(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
         return out;
       };
-      return { g32: gray(32, 32, 0), g32c: gray(32, 32, 0.1), g9: gray(9, 8, 0), w: bmp.width, h: bmp.height };
+      // Средние цвета сетки 4×4 (по 3 числа на клетку) — чтобы не путать товары разного цвета.
+      const rgb4 = (() => {
+        const c = new OffscreenCanvas(32, 32);
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.fillStyle = '#fff'; x.fillRect(0, 0, 32, 32);
+        x.drawImage(bmp, 0, 0, 32, 32);
+        const d = x.getImageData(0, 0, 32, 32).data;
+        const out = new Array(48).fill(0);
+        for (let y = 0; y < 32; y++) for (let xx = 0; xx < 32; xx++) {
+          const cell = (Math.floor(y / 8) * 4 + Math.floor(xx / 8)) * 3; const i = (y * 32 + xx) * 4;
+          out[cell] += d[i] / 64; out[cell + 1] += d[i + 1] / 64; out[cell + 2] += d[i + 2] / 64;
+        }
+        return out.map(Math.round);
+      })();
+      return { g32: gray(32, 32, 0), g32m: gray(32, 32, 0.05), g32c: gray(32, 32, 0.1), g9: gray(9, 8, 0), rgb4, w: bmp.width, h: bmp.height };
     }, Buffer.from(bytes).toString('base64'));
 }
 
@@ -300,6 +314,23 @@ export class OzonClient {
     return Buffer.from(b64, 'base64');
   }
 
+  // Уменьшенная копия картинки в JPEG (длинная сторона не больше max точек) — для ИИ-проверки:
+  // маленькая картинка = мало токенов.
+  async thumbJpeg(bytes, max = 384) {
+    const b64 = await this.imgPage.evaluate(async ({ src, max }) => {
+      const bin = Uint8Array.from(atob(src), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bin]));
+      const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, c.width, c.height);
+      const out = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer());
+      let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+      return btoa(s);
+    }, { src: Buffer.from(bytes).toString('base64'), max });
+    return b64;
+  }
+
   // Товары со страницы прямо из её содержимого (если данных JSON нет): ссылки /product/… и картинки рядом.
   async productsFromDom() {
     const raw = await this.page.evaluate(() => [...document.querySelectorAll('a[href*="/product/"]')].map((a) => {
@@ -326,7 +357,7 @@ export class OzonClient {
   // и вставляет в поле адрес фото своей карточки; запасной путь — «загрузите фото» (выбор файла).
   // Ответ: [{ sku, title, images, path }] или null, если не получилось (тогда в журнал — что
   // робот видел, и снимок экрана).
-  async photoSearch(bytes, imageUrl = '') {
+  async photoSearch(bytes, imageUrl = '', resultPages = 1) {
     await this.pace();
     this.pages++;
     const page = this.page;
@@ -424,6 +455,18 @@ export class OzonClient {
       try { products = extractProducts(JSON.parse(r.text)); } catch { /* возьмём со страницы */ }
     }
     if (!products.length) products = await this.productsFromDom();
+    // Следующие страницы выдачи: Ozon сортирует по похожести, но копия с рамкой или логотипом
+    // бывает и на второй странице.
+    if (u.toString() !== before && products.length >= 10) {
+      const seen = new Set(products.map((x) => x.sku));
+      for (let n = 2; n <= resultPages; n++) {
+        const j = await this.pageJson(`${u.pathname}${u.search}${u.search ? '&' : '?'}page=${n}`).catch((e) => { if (e instanceof BlockedError) throw e; return { notFound: true }; });
+        const more = j.notFound ? [] : extractProducts(j).filter((x) => !seen.has(x.sku));
+        more.forEach((x) => { seen.add(x.sku); products.push(x); });
+        if (more.length < 5) break;
+      }
+    }
+    products.forEach((x, i) => { x.rank = i + 1; });
     this.log(`  поиск по фото: адрес выдачи ${u.pathname}${u.search.slice(0, 80)}, товаров ${products.length}`);
     if (!products.length) await this.saveDebug('photo-search-result');
     return products;

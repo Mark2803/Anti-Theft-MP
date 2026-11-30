@@ -154,7 +154,7 @@ const server = http.createServer(async (req, res) => {
 
     // Робот на этом компьютере.
     if (p === '/api/pc/status') {
-      return send(res, 200, { running: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.log), schedule: cfg.schedule, task: await scheduleInfo(), hasToken: Boolean(cfg.token) });
+      return send(res, 200, { running: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.log), schedule: cfg.schedule, task: await scheduleInfo(), hasToken: Boolean(cfg.token), hasAiKey: Boolean(cfg.aiKey || process.env.ANTHROPIC_API_KEY) });
     }
     if (p === '/api/pc/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
     if (p === '/api/pc/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
@@ -167,6 +167,15 @@ const server = http.createServer(async (req, res) => {
       cfg.schedule = { enabled: Boolean(b.enabled), time };
       saveConfig(cfg);
       return send(res, 200, { ok: true, task: await scheduleInfo() });
+    }
+    // Ключ ИИ для спорных фото — хранится только в config.json на этом компьютере.
+    if (p === '/api/pc/ai-key' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      const key = String(b.key || '').trim();
+      if (key && !/^sk-ant-[\w-]{20,}$/.test(key)) return send(res, 400, { error: 'Ключ Claude API начинается с sk-ant-' });
+      cfg.aiKey = key;
+      saveConfig(cfg);
+      return send(res, 200, { ok: true });
     }
     // «Проверка глазами».
     if (p === '/api/pc/review/status') return send(res, 200, review.status());

@@ -25,6 +25,7 @@ const res = await main({
   lockFile: PATHS.lock,
   logFile: PATHS.log,
   where: 'компьютер',
+  aiKey: cfg.aiKey || process.env.ANTHROPIC_API_KEY || '',
 });
 // Окошко «прогон завершён» — чтобы было видно, что всё закончилось.
 if (process.platform === 'win32' && res?.error !== 'уже идёт') {

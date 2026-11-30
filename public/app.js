@@ -119,17 +119,17 @@ function renderJournal() {
 function renderShops() {
   const list = state.sellers || [];
   if (!list.length) { $('#list').innerHTML = '<p class="empty-list">Магазинов пока нет — они появятся, когда робот найдёт копии.</p>'; return; }
-  $('#list').innerHTML = `<p class="hint">Магазин становится нарушителем, когда вы подтверждаете хотя бы одну его копию. Робот проверяет такой магазин целиком — все товары — и потом раз в неделю.</p>
+  $('#list').innerHTML = `<p class="hint">Как только робот находит в магазине уверенную копию, он сразу проверяет весь магазин и берёт его «на контроль» — перепроверка раз в неделю. Нарушителем магазин становится, когда вы подтверждаете хотя бы одну его копию. «Не нарушитель» — магазин больше целиком не проверяется.</p>
   <table class="shops"><thead><tr><th>Магазин</th><th>Статус</th><th>Копии</th><th>Проверен целиком</th><th></th></tr></thead><tbody>
   ${list.map((m) => `<tr data-slug="${esc(m.slug)}">
     <td><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a><div class="hint">${esc(m.slug)}</div></td>
-    <td>${m.thief ? '<span class="tag thief">Нарушитель</span>' : m.status === 'ok' ? '<span class="tag okshop">Не нарушитель</span>' : '<span class="tag">Под подозрением</span>'}</td>
+    <td>${m.thief ? '<span class="tag thief">Нарушитель</span>' : m.status === 'ok' ? '<span class="tag okshop">Не нарушитель</span>' : m.watch ? '<span class="tag thief">На контроле</span>' : '<span class="tag">Под подозрением</span>'}</td>
     <td>всего ${m.total}${m.toCheck ? ` · проверить ${m.toCheck}` : ''}${m.confirmed ? ` · без жалобы ${m.confirmed}` : ''}${m.complained ? ` · жалоба ${m.complained}` : ''}${m.removed ? ` · удалено ${m.removed}` : ''}${m.dismissed ? ` · не копии ${m.dismissed}` : ''}</td>
-    <td>${m.lastScan ? `${fmtDate(m.lastScan)}, товаров ${m.scanned}` : '—'}${m.thief && m.due ? '<div class="hint">в следующий прогон</div>' : ''}</td>
+    <td>${m.lastScan ? `${fmtDate(m.lastScan)}, товаров ${m.scanned}` : '—'}${(m.thief || m.watch) && m.due ? '<div class="hint">в следующий прогон</div>' : ''}</td>
     <td><div class="row">
       ${m.thief ? '' : '<button class="ghost" data-shop="thief">Нарушитель</button>'}
       ${m.status !== 'ok' ? '<button class="ghost" data-shop="ok">Не нарушитель</button>' : '<button class="ghost" data-shop="">Снять отметку</button>'}
-      ${m.thief && !m.due ? '<button class="ghost" data-shop="rescan">Проверить заново</button>' : ''}
+      ${(m.thief || m.watch) && !m.due ? '<button class="ghost" data-shop="rescan">Проверить заново</button>' : ''}
     </div></td></tr>`).join('')}
   </tbody></table>`;
 }
@@ -156,6 +156,7 @@ function renderList() {
         <div class="name">${esc(x.title || '—')}</div>
         <div class="meta">Продавец: ${x.sellerUrl ? `<a href="${esc(x.sellerUrl)}" target="_blank" rel="noopener">${esc(x.seller || '—')}</a>` : esc(x.seller || '—')}</div>
         <div class="meta">Фото: <b>${x.photoPercent} %</b>${x.photoNow !== undefined && x.photoNow !== x.photoPercent ? ` (сейчас ${x.photoNow} %)` : ''} · описание: <b>${x.textPercent} %</b> · найдена ${fmtDate(x.foundAt)} (${esc(x.source)})</div>
+        ${x.how ? `<div class="meta">Почему: <b>${esc(x.how)}</b></div>` : ''}
         <div class="meta">Проверена ${fmtDate(x.lastCheckAt)}${x.lastCheckError ? ` · <span class="err">ошибка: ${esc(x.lastCheckError)}</span>` : ''}</div>
         <details class="hist"><summary>История</summary><ul>${(x.history || []).map((h) => `<li>${fmtDate(h.at)} — ${esc(h.text)}</li>`).join('')}</ul></details>
       </div>
@@ -171,23 +172,29 @@ function renderList() {
   }).join('');
 }
 
+const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoDeepTop', 'shopMaxPages', 'aiMaxPerRun'];
 function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;
-  for (const k of ['mySkus', 'mySellers', 'queries']) f.elements[k].value = s[k].join('\n');
-  for (const k of ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku']) f.elements[k].value = s[k];
+  for (const k of ['mySkus', 'mySellers', 'queries', 'groups']) f.elements[k].value = (s[k] || []).join('\n');
+  for (const k of NUM_SETTINGS) f.elements[k].value = s[k];
+  for (const k of ['autoShopScan', 'aiJudge']) f.elements[k].checked = s[k];
   f.elements.searchByQueries.checked = s.searchByQueries;
   f.elements.similarBlocks.checked = s.similarBlocks;
   f.elements.photoSearch.checked = s.photoSearch;
   const pl = state.plan;
-  $('#plan').textContent = `Поиск по фото: ${s.photoSearch ? `${s.photoPerSku} фото каждой из ${s.mySkus.length} карточек` : 'выключен'}. ${s.searchByQueries ? '' : 'Поиск по запросам выключен. '}По запросам робот смотрит страницы ${pl.top.join(', ')}${pl.deep.length ? ` и глубокую порцию ${pl.deep[0]}–${pl.deep.at(-1)} (день ${pl.dayIndex + 1} из ${s.cycleDays})` : ''} по каждому из ${s.queries.length} запросов.`;
+  const photo = s.photoSearch ? `по одной карточке из каждой группы своих товаров: обложка — каждый прогон, ещё ${s.photoExtraPerRun} фото (из первых ${s.photoPerSku}) — по очереди, ${s.photoResultPages} стр. выдачи` : 'выключен';
+  const queries = s.searchByQueries
+    ? `По запросам робот смотрит страницы ${pl.top.join(', ')}${pl.deep.length ? ` и глубокую порцию ${pl.deep[0]}–${pl.deep.at(-1)} (день ${pl.dayIndex + 1} из ${s.cycleDays})` : ''} по каждому из ${s.queries.length} запросов.`
+    : 'Поиск по запросам выключен.';
+  $('#plan').textContent = `Поиск по фото: ${photo}. ${queries}`;
   $('#add-orig').innerHTML = s.mySkus.map((k) => `<option>${esc(k)}</option>`).join('');
 }
 
 function renderOriginals() {
   const o = state.originals;
   $('#originals').innerHTML = o.length ? o.map((x) => `<a class="orig" href="https://www.ozon.ru/product/${esc(x.sku)}/" target="_blank" rel="noopener">
-    ${pic(x.image)}<b>${esc(x.sku)}</b><span>${esc(x.title)}</span><small>${x.photos} фото · ${dt(x.updatedAt)}</small></a>`).join('')
+    ${pic(x.image)}<b>${esc(x.sku)}</b><span>${esc(x.title)}</span><small>${x.photos} фото · ${dt(x.updatedAt)}${x.group && x.group !== x.sku ? ` · в группе с ${esc(x.group)}` : x.group ? ' · ищем по фото этой' : ''}</small></a>`).join('')
     : '<p class="hint">Появятся после первого прогона робота.</p>';
 }
 
@@ -251,8 +258,9 @@ $('#settings').addEventListener('input', (e) => { e.currentTarget.dataset.dirty 
 $('#settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget; const body = {};
-  for (const k of ['mySkus', 'mySellers', 'queries']) body[k] = f.elements[k].value.split('\n');
-  for (const k of ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku']) body[k] = Number(f.elements[k].value);
+  for (const k of ['mySkus', 'mySellers', 'queries', 'groups']) body[k] = f.elements[k].value.split('\n');
+  for (const k of NUM_SETTINGS) body[k] = Number(f.elements[k].value);
+  for (const k of ['autoShopScan', 'aiJudge']) body[k] = f.elements[k].checked;
   body.searchByQueries = f.elements.searchByQueries.checked;
   body.similarBlocks = f.elements.similarBlocks.checked;
   body.photoSearch = f.elements.photoSearch.checked;
@@ -278,6 +286,7 @@ async function pcRefresh() {
   $('#pc-run').disabled = s.running;
   $('#pc-stop').hidden = !s.running;
   if (!s.hasToken) $('#pc-msg').textContent = 'Не задан ключ робота — переустановите приложение.';
+  $('#pc-ai-key').placeholder = s.hasAiKey ? 'ключ сохранён (вставьте новый, чтобы заменить)' : 'sk-ant-…';
   if (pcFirst) { $('#pc-sch-on').checked = s.schedule.enabled; $('#pc-sch-time').value = s.schedule.time; pcFirst = false; }
   const t = s.task || {};
   $('#pc-sch-info').textContent = t.error ? `Расписание недоступно: ${t.error}` : !t.exists ? 'Расписание выключено.' : `Расписание включено. Следующий запуск: ${t.next || '—'}${t.last ? ` · прошлый: ${t.last}` : ''}`;
@@ -289,6 +298,9 @@ if (PC) {
   $('#pc-run').addEventListener('click', async () => { await api('pc/run', { method: 'POST', body: '{}' }); toast('Робот запущен — откроется окно Chrome.'); setTimeout(() => pcRefresh().catch(() => {}), 1500); });
   $('#pc-stop').addEventListener('click', async () => { if (confirm('Остановить прогон? Уже найденное сохранится.')) { await api('pc/stop', { method: 'POST', body: '{}' }); setTimeout(() => pcRefresh().catch(() => {}), 2000); } });
   $('#pc-check').addEventListener('click', async () => { $('#pc-msg').textContent = 'Проверяю…'; const r = await api('pc/check', { method: 'POST', body: '{}' }); $('#pc-msg').textContent = r.text; });
+  $('#pc-ai-save').addEventListener('click', async () => {
+    try { await api('pc/ai-key', { method: 'POST', body: JSON.stringify({ key: $('#pc-ai-key').value.trim() }) }); $('#pc-ai-key').value = ''; toast('Ключ ИИ сохранён'); await pcRefresh(); } catch (e) { $('#pc-ai-info').textContent = e.message; }
+  });
   $('#pc-sch-save').addEventListener('click', async () => {
     try { await api('pc/schedule', { method: 'POST', body: JSON.stringify({ enabled: $('#pc-sch-on').checked, time: $('#pc-sch-time').value }) }); toast('Расписание сохранено'); await pcRefresh(); } catch (e) { $('#pc-sch-info').textContent = e.message; }
   });

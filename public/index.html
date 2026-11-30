@@ -55,6 +55,11 @@
         <button id="pc-sch-save" class="ghost">Сохранить расписание</button>
       </div>
       <p id="pc-sch-info" class="hint"></p>
+      <div class="row">
+        <label class="check">Ключ ИИ (Claude API, необязательно): <input type="password" id="pc-ai-key" autocomplete="off" placeholder="sk-ant-…"></label>
+        <button id="pc-ai-save" class="ghost">Сохранить ключ</button>
+      </div>
+      <p id="pc-ai-info" class="hint">С ключом робот показывает дешёвой модели Claude Haiku только спорные пары фото (обычно 5–40 за прогон, меньше цента). Ключ хранится только на этом компьютере.</p>
       <p class="hint">Во время прогона открывается отдельное окно Chrome — его можно свернуть, но не закрывать. Если Ozon попросит проверку «я не робот», прозвучит сигнал: пройдите её в этом окне, робот продолжит сам. Расписание срабатывает, только когда вы вошли в Windows; пропущенный запуск — при включении компьютера.</p>
     </div>
     <pre id="log" hidden></pre>
@@ -115,20 +120,28 @@
     <form id="settings" class="settings">
       <label>Свои SKU Ozon (оригиналы), по одному в строке<textarea name="mySkus" rows="6"></textarea></label>
       <label>Свои магазины — их товары не копии (часть адреса ozon.ru/seller/…/ или название)<textarea name="mySellers" rows="3"></textarea></label>
-      <label>Поисковые запросы, по одному в строке<textarea name="queries" rows="8"></textarea></label>
+      <label>Группы своих товаров (одинаковые фото, разный вес): строка — SKU через пробел. Робот группирует и сам, здесь — если он ошибся<textarea name="groups" rows="3" placeholder="5001307208 5001307209 5001307210"></textarea></label>
+      <label>Поисковые запросы, по одному в строке (если включён поиск по запросам)<textarea name="queries" rows="5"></textarea></label>
       <div class="grid3">
         <label>Каждый день: первые страниц выдачи<input type="number" name="topPages" min="1" max="20"></label>
         <label>Глубокая порция: страниц в день<input type="number" name="deepPagesPerDay" min="0" max="30"></label>
         <label>Глубокая порция: дней в круге<input type="number" name="cycleDays" min="1" max="14"></label>
-        <label>Порог совпадения фото, %<input type="number" name="minPhoto" min="30" max="100"></label>
+        <label>Без ИИ: спорное фото считать копией от, %<input type="number" name="minPhoto" min="30" max="100"></label>
         <label>Порог совпадения описания, %<input type="number" name="minText" min="10" max="100"></label>
         <label>Предел страниц за прогон<input type="number" name="maxPagesPerRun" min="10" max="2000"></label>
         <label>Пауза между страницами от, сек<input type="number" name="delayMinSec" min="3" max="120"></label>
         <label>до, сек<input type="number" name="delayMaxSec" min="3" max="180"></label>
+        <label>Фото группы в поиске (обложка + слайды)<input type="number" name="photoPerSku" min="1" max="10"></label>
+        <label>Кроме обложки — фото за прогон<input type="number" name="photoExtraPerRun" min="0" max="40"></label>
+        <label>Страниц выдачи поиска по фото<input type="number" name="photoResultPages" min="1" max="5"></label>
+        <label>По 2-му, 3-му фото открывать первые N товаров<input type="number" name="photoDeepTop" min="0" max="10"></label>
+        <label>Магазин вора: страниц при проверке<input type="number" name="shopMaxPages" min="1" max="60"></label>
+        <label>ИИ: не больше обращений за прогон<input type="number" name="aiMaxPerRun" min="0" max="300"></label>
       </div>
       <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть «Похожие товары» на своих карточках</label>
       <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon (главный способ)</label>
-      <label class="check">Фото каждой своей карточки для поиска по фото (обложка + слайды): <input type="number" name="photoPerSku" min="1" max="10" class="num"></label>
+      <label class="check"><input type="checkbox" name="autoShopScan"> Нашли уверенную копию — сразу проверить весь магазин продавца и взять на контроль</label>
+      <label class="check"><input type="checkbox" name="aiJudge"> Спорные пары фото показывать ИИ (Claude Haiku, нужен ключ ANTHROPIC_API_KEY на компьютере робота)</label>
       <label class="check"><input type="checkbox" name="searchByQueries"> Дополнительно искать по поисковым запросам (названиям)</label>
       <p class="hint" id="plan"></p>
       <button class="blue">Сохранить настройки</button>
