@@ -12,7 +12,7 @@ import path from 'node:path';
 import { ROOT, mskDate } from './src/common/env.js';
 import { pgEnv } from './src/common/pg-env.js';
 import { readJson, update } from './src/common/store.js';
-import { applyUserEdit, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
+import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
 import { localRepo } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
@@ -250,6 +250,21 @@ const server = http.createServer(async (req, res) => {
         let found = false;
         await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // Сразу несколько карточек: копия / не копия / жалоба подана / архив / удалить из списка.
+      if (p === '/api/ozon/suspects/bulk' && req.method === 'POST') {
+        const b = await readBody(req);
+        const skus = (Array.isArray(b.skus) ? b.skus : []).map(String).filter((x) => /^\d{5,12}$/.test(x)).slice(0, 2000);
+        if (!skus.length) return fail(res, 400, 'BAD', 'Не выбрано ни одной карточки');
+        let r;
+        await update(FILES.suspects, {}, (all) => { r = applyBulk(all, skus, String(b.action || '')); });
+        // Удалённые насовсем робот больше не предлагает (иначе нашёл бы их снова в следующий прогон).
+        if (r.deleted.length) {
+          const day = mskDate();
+          await update(FILES.seen, {}, (seen) => { for (const sku of r.deleted) seen[sku] = { img: '', at: day, v: 2, deleted: true }; });
+        }
+        return send(res, 200, { ok: true, ...r });
       }
 
       // Магазин: отметить нарушителем / не нарушителем / проверить целиком в следующий прогон.

@@ -4,6 +4,8 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const SKU_RE = /^\d{5,12}$/;
 let state = null;
 let view = 'todo';
+let query = '';
+const selected = new Set(); // выбранные галочками SKU
 
 // Страница открыта в приложении на компьютере Марка (127.0.0.1:3421): ключ из ссылки ярлыка.
 const KEY = new URLSearchParams(location.search).get('k') || '';
@@ -79,7 +81,14 @@ function render() {
   $('#pc-hint').hidden = state.runMode !== 'pc' || PC;
   $('#pc-box').hidden = !PC;
 
-  for (const b of document.querySelectorAll('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+  const counts = viewCounts();
+  for (const b of document.querySelectorAll('#views button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    if (!b.dataset.label) b.dataset.label = b.textContent;
+    const n = counts[b.dataset.view];
+    b.textContent = n === undefined ? b.dataset.label : `${b.dataset.label} · ${n}`;
+  }
+  $('#view-hint').textContent = VIEW_HINTS[view] || '';
   const csvView = ['todo', 'dismissed', 'journal', 'shops'].includes(view) ? 'all' : view;
   $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
   renderList();
@@ -87,7 +96,32 @@ function render() {
   renderOriginals();
 }
 
-function inView(x) {
+// Подсказка под вкладками: что здесь делать.
+const VIEW_HINTS = {
+  todo: 'Новые находки робота. Посмотрите на пару фото: «Копия» — в «Подать жалобу», «Не копия» — убрать. Можно отметить галочками несколько и решить разом.',
+  complain: 'Копии без жалобы. «Скопировать текст жалобы» → подайте в Ozon → «Жалоба подана» (можно вписать № обращения).',
+  hanging: 'Жалоба подана, карточка ещё висит. Красным — дольше 7 дней: повод напомнить Ozon.',
+  removed: 'Ozon удалил карточку (или вор сменил фото). Робот проверяет раз в неделю, не вернулась ли.',
+  all: 'Все находки, кроме «Не копий» и архива.',
+  dismissed: 'Вы отметили, что это не копии. Робот их больше не предлагает. Ошиблись — «Вернуть в Проверить».',
+  archive: 'Удалены и не вернулись за 30 дней. Робот их больше не проверяет.',
+};
+
+function matchesQuery(x) {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  return [x.sku, x.title, x.seller, x.originalSku, x.note, x.ticket].some((v) => String(v || '').toLowerCase().includes(q));
+}
+
+function viewCounts() {
+  const out = {};
+  for (const v of ['todo', 'complain', 'hanging', 'removed', 'all', 'dismissed', 'archive']) out[v] = state.suspects.filter((x) => inViewOf(x, v)).length;
+  out.shops = (state.sellers || []).length;
+  return out;
+}
+
+function inView(x) { return inViewOf(x, view) && matchesQuery(x); }
+function inViewOf(x, view) {
   const removed = x.state === 'removed';
   if (view === 'archive') return Boolean(x.archived) && x.status !== 'dismissed';
   if (x.archived && view !== 'all') return false;
@@ -124,7 +158,7 @@ function renderShops() {
   ${list.map((m) => `<tr data-slug="${esc(m.slug)}">
     <td><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a><div class="hint">${esc(m.slug)}</div></td>
     <td>${m.thief ? '<span class="tag thief">Нарушитель</span>' : m.status === 'ok' ? '<span class="tag okshop">Не нарушитель</span>' : m.watch ? '<span class="tag thief">На контроле</span>' : '<span class="tag">Под подозрением</span>'}</td>
-    <td>всего ${m.total}${m.toCheck ? ` · проверить ${m.toCheck}` : ''}${m.confirmed ? ` · без жалобы ${m.confirmed}` : ''}${m.complained ? ` · жалоба ${m.complained}` : ''}${m.removed ? ` · удалено ${m.removed}` : ''}${m.dismissed ? ` · не копии ${m.dismissed}` : ''}</td>
+    <td><button class="link" data-seller-view="${esc(m.name)}">всего ${m.total}</button>${m.toCheck ? ` · проверить ${m.toCheck}` : ''}${m.confirmed ? ` · без жалобы ${m.confirmed}` : ''}${m.complained ? ` · жалоба ${m.complained}` : ''}${m.removed ? ` · удалено ${m.removed}` : ''}${m.dismissed ? ` · не копии ${m.dismissed}` : ''}</td>
     <td>${m.lastScan ? `${fmtDate(m.lastScan)}, товаров ${m.scanned}` : '—'}${(m.thief || m.watch) && m.due ? '<div class="hint">в следующий прогон</div>' : ''}</td>
     <td><div class="row">
       ${m.thief ? '' : '<button class="ghost" data-shop="thief">Нарушитель</button>'}
@@ -134,42 +168,107 @@ function renderShops() {
   </tbody></table>`;
 }
 
+// Кнопки действий над выбранными — зависят от раздела.
+const BULK = {
+  todo: [['confirm', 'Копия', 'blue'], ['dismiss', 'Не копия', 'red']],
+  complain: [['complained', 'Жалоба подана сегодня', 'blue'], ['dismiss', 'Не копия', 'ghost'], ['new', 'Вернуть в «Проверить»', 'ghost']],
+  hanging: [['archive', 'В архив', 'ghost'], ['confirm', 'Вернуть в «Подать жалобу»', 'ghost']],
+  removed: [['archive', 'В архив', 'blue']],
+  all: [['confirm', 'Копия', 'ghost'], ['dismiss', 'Не копия', 'ghost'], ['archive', 'В архив', 'ghost']],
+  dismissed: [['new', 'Вернуть в «Проверить»', 'ghost']],
+  archive: [['unarchive', 'Вернуть из архива', 'ghost']],
+};
+const BULK_DONE = { confirm: 'отмечено копиями', dismiss: 'отмечено «не копия»', new: 'возвращено в «Проверить»', complained: 'жалоба отмечена поданной', archive: 'перенесено в архив', unarchive: 'возвращено из архива', delete: 'удалено из списка' };
+
+// Главные кнопки на карточке — то, что обычно делают в этом состоянии.
+function cardActions(x) {
+  if (x.archived) return '<button class="ghost" data-act="unarchive">Вернуть из архива</button>';
+  if (x.status === 'dismissed') return '<button class="ghost" data-act="new">Вернуть в «Проверить»</button>';
+  if (x.state === 'removed') return '<button class="ghost" data-act="archive">В архив</button>';
+  if (x.status === 'new') return '<div class="row two"><button class="blue" data-act="confirm">✓ Копия</button><button class="red" data-act="dismiss">✕ Не копия</button></div>';
+  if (x.status === 'confirmed') return `<button class="blue" data-copy>Скопировать текст жалобы</button>
+    <button class="ghost" data-act="complained">Жалоба подана сегодня</button>`;
+  return `<button class="ghost" data-copy>Скопировать текст жалобы ещё раз</button>
+    <label>Дата жалобы<input type="date" data-f="complaintDate" value="${esc(x.complaintDate)}"></label>
+    <label>№ обращения<input data-f="ticket" value="${esc(x.ticket)}" maxlength="80" placeholder="необязательно"></label>`;
+}
+
 function renderList() {
+  const listView = !['journal', 'shops'].includes(view);
+  $('#bulk').hidden = !listView;
   if (view === 'journal') return renderJournal();
   if (view === 'shops') return renderShops();
   const items = state.suspects.filter(inView);
-  if (!items.length) { $('#list').innerHTML = '<p class="empty-list">Здесь пусто.</p>'; return; }
+  // Выбор переживает обновление списка, но только для карточек, которые сейчас видны.
+  const visible = new Set(items.map((x) => x.sku));
+  for (const k of [...selected]) if (!visible.has(k)) selected.delete(k);
+  renderBulk(items);
+  if (!items.length) { $('#list').innerHTML = `<p class="empty-list">${query ? 'Ничего не найдено.' : 'Здесь пусто.'}</p>`; return; }
   $('#list').innerHTML = items.map((x) => {
     const st = Object.entries(state.statuses).map(([k, v]) => `<option value="${k}"${k === x.status ? ' selected' : ''}>${esc(v)}</option>`).join('');
     const days = x.complaintDate && x.state !== 'removed' ? daysSince(x.complaintDate) : null;
     const badge = x.archived ? `<span class="tag ok">В архиве с ${fmtDate(x.archived)}</span>`
       : x.state === 'removed' ? `<span class="tag ok">Удалена ${fmtDate(x.removedAt)}</span>`
-      : days !== null ? `<span class="tag${days > 7 ? ' bad' : ''}">Висит ${days} дн. после жалобы</span>` : '';
+      : days !== null ? `<span class="tag${days > 7 ? ' bad' : ''}">Висит ${days} дн. после жалобы</span>`
+      : view === 'all' || view === 'dismissed' ? `<span class="tag">${esc(state.statuses[x.status] || '')}</span>` : '';
     const pair = x.pair || {};
-    return `<article class="item" data-sku="${esc(x.sku)}">
+    return `<article class="item${selected.has(x.sku) ? ' sel' : ''}" data-sku="${esc(x.sku)}">
+      <label class="pick" title="Выбрать"><input type="checkbox" data-pick${selected.has(x.sku) ? ' checked' : ''}></label>
       <div class="pics">
         <figure>${pic(pair.mine)}<figcaption>Моё (${esc(x.originalSku)})</figcaption></figure>
-        <figure>${pic(pair.theirs || x.image)}<figcaption>Копия</figcaption></figure>
+        <figure>${pic(pair.theirs || x.image)}<figcaption>Их</figcaption></figure>
       </div>
       <div class="info">
         <div class="ttl"><a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a> ${badge}</div>
         <div class="name">${esc(x.title || '—')}</div>
         <div class="meta">Продавец: ${x.sellerUrl ? `<a href="${esc(x.sellerUrl)}" target="_blank" rel="noopener">${esc(x.seller || '—')}</a>` : esc(x.seller || '—')}</div>
-        <div class="meta">Фото: <b>${x.photoPercent} %</b>${x.photoNow !== undefined && x.photoNow !== x.photoPercent ? ` (сейчас ${x.photoNow} %)` : ''} · описание: <b>${x.textPercent} %</b> · найдена ${fmtDate(x.foundAt)} (${esc(x.source)})</div>
+        <div class="meta">Фото: <b>${x.photoPercent} %</b>${x.photoNow !== undefined && x.photoNow !== x.photoPercent ? ` (сейчас ${x.photoNow} %)` : ''}${x.textPercent ? ` · описание: <b>${x.textPercent} %</b>` : ''} · найдена ${fmtDate(x.foundAt)}</div>
         ${x.how ? `<div class="meta">Почему: <b>${esc(x.how)}</b></div>` : ''}
-        <div class="meta">Проверена ${fmtDate(x.lastCheckAt)}${x.lastCheckError ? ` · <span class="err">ошибка: ${esc(x.lastCheckError)}</span>` : ''}</div>
-        <details class="hist"><summary>История</summary><ul>${(x.history || []).map((h) => `<li>${fmtDate(h.at)} — ${esc(h.text)}</li>`).join('')}</ul></details>
+        ${x.note ? `<div class="meta">Заметка: ${esc(x.note)}</div>` : ''}
+        ${x.lastCheckError ? `<div class="meta err">Последняя проверка с ошибкой: ${esc(x.lastCheckError)}</div>` : ''}
       </div>
       <div class="acts">
-        <label>Статус<select data-f="status">${st}</select></label>
-        <label>Дата жалобы<input type="date" data-f="complaintDate" value="${esc(x.complaintDate)}"></label>
-        <label>№ обращения<input data-f="ticket" value="${esc(x.ticket)}" maxlength="80"></label>
-        <label>Заметка<input data-f="note" value="${esc(x.note)}" maxlength="500"></label>
-        <button class="ghost" data-copy>Скопировать текст жалобы</button>
-        <button class="ghost" data-archive="${x.archived ? '0' : '1'}">${x.archived ? 'Вернуть из архива' : 'В архив'}</button>
+        ${cardActions(x)}
+        <details class="more"><summary>Ещё</summary>
+          <label>Статус<select data-f="status">${st}</select></label>
+          ${x.status !== 'complained' ? `<label>Дата жалобы<input type="date" data-f="complaintDate" value="${esc(x.complaintDate)}"></label><label>№ обращения<input data-f="ticket" value="${esc(x.ticket)}" maxlength="80"></label>` : ''}
+          <label>Заметка<input data-f="note" value="${esc(x.note)}" maxlength="500"></label>
+          ${x.status !== 'new' && x.status !== 'confirmed' && x.status !== 'complained' ? '' : '<button class="ghost" data-copy>Скопировать текст жалобы</button>'}
+          <button class="ghost" data-act="${x.archived ? 'unarchive' : 'archive'}">${x.archived ? 'Вернуть из архива' : 'В архив'}</button>
+          <button class="red" data-act="delete">Удалить из списка</button>
+          <div class="hint">Найдена: ${esc(x.source || '—')} · проверена ${fmtDate(x.lastCheckAt)}</div>
+          <div class="hist"><b>История</b><ul>${(x.history || []).map((h) => `<li>${fmtDate(h.at)} — ${esc(h.text)}</li>`).join('')}</ul></div>
+        </details>
       </div>
     </article>`;
   }).join('');
+}
+
+// Полоса над списком: «выбрать все» и действия над выбранными.
+function renderBulk(items) {
+  const n = selected.size;
+  const all = items.length > 0 && items.every((x) => selected.has(x.sku));
+  $('#sel-all').checked = all;
+  $('#sel-all').indeterminate = n > 0 && !all;
+  $('#sel-all').disabled = !items.length;
+  $('#sel-count').textContent = n ? `Выбрано: ${n} из ${items.length}` : `Выбрать все (${items.length})`;
+  const acts = (BULK[view] || []).map(([a, t, c]) => `<button class="${c}" data-bulk="${a}">${esc(t)}</button>`);
+  if (PC) acts.push('<button class="ghost" data-bulk="review">Проверить глазами</button>');
+  acts.push('<button class="ghost" data-bulk="copy">Скопировать SKU</button>', '<button class="red" data-bulk="delete">Удалить из списка</button>', '<button class="ghost" data-bulk="clear">Снять выбор</button>');
+  $('#bulk-acts').innerHTML = n ? acts.join('') : '<span class="hint">Отметьте карточки галочками слева, чтобы решить сразу за несколько.</span>';
+  $('#bulk').classList.toggle('on', n > 0);
+}
+
+async function bulk(action, skus) {
+  if (!skus.length) return;
+  if (action === 'delete' && !confirm(`Удалить из списка ${skus.length === 1 ? 'эту карточку' : `${skus.length} карточек`}?\n\nРобот больше не будет их предлагать. Если это просто «не копия» — лучше нажать «Не копия»: тогда её можно вернуть.`)) return;
+  try {
+    const r = await api('ozon/suspects/bulk', { method: 'POST', body: JSON.stringify({ skus, action }) });
+    const n = (r.changed?.length || 0) + (r.deleted?.length || 0);
+    toast(`${n === 1 ? 'Карточка' : `Карточек: ${n}`} — ${BULK_DONE[action]}`);
+    for (const k of skus) selected.delete(k);
+    await load();
+  } catch (err) { toast(err.message); }
 }
 
 const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoDeepTop', 'shopMaxPages', 'aiMaxPerRun'];
@@ -208,7 +307,9 @@ document.addEventListener('click', async (e) => {
     return;
   }
   const v = e.target.closest('[data-view], [data-go]');
-  if (v) { view = v.dataset.view || v.dataset.go; render(); return; }
+  if (v) { view = v.dataset.view || v.dataset.go; selected.clear(); render(); return; }
+  const sv = e.target.closest('[data-seller-view]');
+  if (sv) { view = 'all'; query = sv.dataset.sellerView; $('#q').value = query; selected.clear(); render(); return; }
   const shop = e.target.closest('[data-shop]');
   if (shop) {
     const slug = shop.closest('tr').dataset.slug;
@@ -220,10 +321,24 @@ document.addEventListener('click', async (e) => {
     } catch (err) { toast(err.message); }
     return;
   }
-  const arch = e.target.closest('[data-archive]');
-  if (arch) {
-    const sku = arch.closest('.item').dataset.sku;
-    try { await api(`ozon/suspects/${sku}`, { method: 'PATCH', body: JSON.stringify({ archived: arch.dataset.archive === '1' }) }); toast(arch.dataset.archive === '1' ? 'Перенесено в архив' : 'Возвращено из архива'); await load(); } catch (err) { toast(err.message); }
+  const act = e.target.closest('[data-act]');
+  if (act) { await bulk(act.dataset.act, [act.closest('.item').dataset.sku]); return; }
+  const b = e.target.closest('[data-bulk]');
+  if (b) {
+    const skus = [...selected];
+    const a = b.dataset.bulk;
+    if (a === 'clear') { selected.clear(); renderList(); return; }
+    if (a === 'copy') {
+      try { await navigator.clipboard.writeText(skus.join('\n')); toast(`Скопировано SKU: ${skus.length}`); } catch { prompt('Скопируйте SKU:', skus.join(' ')); }
+      return;
+    }
+    if (a === 'review') {
+      $('#rv-skus').value = skus.join('\n');
+      $('#review-box').scrollIntoView({ behavior: 'smooth' });
+      toast(`В «Проверку глазами» взято SKU: ${skus.length} — нажмите «Начать проверку»`);
+      return;
+    }
+    await bulk(a, skus);
     return;
   }
   if (e.target.closest('[data-copy]')) {
@@ -234,6 +349,19 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('change', async (e) => {
+  if (e.target.matches('[data-pick]')) {
+    const item = e.target.closest('.item');
+    if (e.target.checked) selected.add(item.dataset.sku); else selected.delete(item.dataset.sku);
+    item.classList.toggle('sel', e.target.checked);
+    renderBulk(state.suspects.filter(inView));
+    return;
+  }
+  if (e.target.id === 'sel-all') {
+    const items = state.suspects.filter(inView);
+    if (e.target.checked) items.forEach((x) => selected.add(x.sku)); else selected.clear();
+    renderList();
+    return;
+  }
   const f = e.target.dataset?.f;
   if (!f) return;
   const sku = e.target.closest('.item').dataset.sku;
@@ -243,6 +371,8 @@ document.addEventListener('change', async (e) => {
     await load();
   } catch (err) { toast(err.message); }
 });
+
+$('#q').addEventListener('input', (e) => { query = e.target.value.trim(); renderList(); });
 
 $('#run-now').addEventListener('click', async () => {
   try { await api('ozon/run', { method: 'POST', body: '{}' }); toast('Робот запущен. Прогон занимает около часа.'); setTimeout(load, 3000); } catch (e) { toast(e.message); }

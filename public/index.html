@@ -65,6 +65,34 @@
     <pre id="log" hidden></pre>
   </section>
 
+
+  <section class="box">
+    <div class="list-head">
+      <div class="chips" id="views" role="group" aria-label="Что показать">
+        <button data-view="todo" aria-pressed="true">Проверить</button>
+        <button data-view="complain" aria-pressed="false">Подать жалобу</button>
+        <button data-view="hanging" aria-pressed="false">Висят после жалобы</button>
+        <button data-view="removed" aria-pressed="false">Удалены</button>
+        <button data-view="all" aria-pressed="false">Все</button>
+        <button data-view="dismissed" aria-pressed="false">Не копии</button>
+        <button data-view="archive" aria-pressed="false">Архив</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button data-view="shops" aria-pressed="false">Магазины</button>
+        <button data-view="journal" aria-pressed="false">Журнал событий</button>
+      </div>
+      <div class="row">
+        <input id="q" type="search" placeholder="Найти: SKU, название, продавец" class="search">
+        <a id="csv" class="ghost btn" href="#">Скачать список (Excel)</a>
+      </div>
+    </div>
+    <p id="view-hint" class="hint view-hint"></p>
+    <div id="bulk" class="bulk" hidden>
+      <label class="check"><input type="checkbox" id="sel-all"> <span id="sel-count">Выбрать все</span></label>
+      <div class="row" id="bulk-acts"></div>
+    </div>
+    <div id="list"></div>
+  </section>
+
   <section class="box" id="review-box" hidden>
     <h3 class="box-title">Проверка глазами</h3>
     <p class="hint">Робот по очереди откроет карточки Ozon в отдельном окне Chrome. Сверху на карточке — проверяемый SKU, оригинал и мини-фото «моё — копия». Клавиши в окне с карточкой: <b>Y</b> — копия, <b>N</b> — не копия, <b>←</b> — назад, <b>пробел</b> — пауза (в автоматическом режиме), <b>Esc</b> — закончить. Решения сразу сохраняются: «копия» → «Подать жалобу», «не копия» → «Не копии».</p>
@@ -79,24 +107,6 @@
     </div>
     <p id="rv-status" class="hint"></p>
     <ul id="rv-results" class="rv-results"></ul>
-  </section>
-
-  <section class="box">
-    <div class="list-head">
-      <div class="chips" id="views" role="group" aria-label="Что показать">
-        <button data-view="todo" aria-pressed="true">Проверить</button>
-        <button data-view="complain" aria-pressed="false">Подать жалобу</button>
-        <button data-view="hanging" aria-pressed="false">Висят после жалобы</button>
-        <button data-view="removed" aria-pressed="false">Удалены</button>
-        <button data-view="all" aria-pressed="false">Все</button>
-        <button data-view="journal" aria-pressed="false">Журнал событий</button>
-        <button data-view="shops" aria-pressed="false">Магазины</button>
-        <button data-view="archive" aria-pressed="false">Архив</button>
-        <button data-view="dismissed" aria-pressed="false">Не копии</button>
-      </div>
-      <a id="csv" class="ghost btn" href="#">Скачать список (Excel)</a>
-    </div>
-    <div id="list"></div>
   </section>
 
   <details class="box">

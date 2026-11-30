@@ -200,7 +200,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const cands = new Map();
     const done = new Set(); // уже проверенные в этом прогоне
     const add = (x, source, extra = {}) => {
-      if (mine.has(x.sku) || suspects[x.sku] || done.has(x.sku)) return;
+      // seen.deleted — Марк удалил карточку из списка: больше не предлагаем.
+      if (mine.has(x.sku) || suspects[x.sku] || done.has(x.sku) || seen[x.sku]?.deleted) return;
       const c = cands.get(x.sku) || { sku: x.sku, title: x.title, images: x.images, path: x.path || '', sources: new Set(), rank: 999, photoK: 99 };
       if (!c.images.length && x.images.length) c.images = x.images;
       if (!c.path && x.path) c.path = x.path;
@@ -365,7 +366,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       for (const [slug, name] of queue) {
         const more = new Map();
         const count = await scanShop(slug, name, (x, source) => {
-          if (mine.has(x.sku) || suspects[x.sku] || done.has(x.sku)) return;
+          if (mine.has(x.sku) || suspects[x.sku] || done.has(x.sku) || seen[x.sku]?.deleted) return;
           if (!more.has(x.sku)) more.set(x.sku, { sku: x.sku, title: x.title, images: x.images, path: x.path || '', sources: new Set([source]), rank: 999, photoK: 99 });
         });
         scannedShops.add(slug);

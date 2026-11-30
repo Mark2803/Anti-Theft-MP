@@ -74,6 +74,32 @@ export function applyUserEdit(s, edit, now = new Date()) {
   return out;
 }
 
+// Действие сразу над несколькими карточками (кнопки над списком, 30.11.2026).
+// all — объект { sku: карточка }, меняется на месте. Ответ: { changed: [sku], deleted: [sku] }.
+//  confirm — «Копия, жалобы нет» (поданную жалобу не понижает); dismiss — «Не копия»;
+//  new — вернуть в «Проверить»; complained — жалоба подана сегодня; archive / unarchive;
+//  delete — убрать из списка насовсем (робот больше не будет её предлагать).
+export const BULK_ACTIONS = ['confirm', 'dismiss', 'new', 'complained', 'archive', 'unarchive', 'delete'];
+export function applyBulk(all, skus, action, now = new Date()) {
+  if (!BULK_ACTIONS.includes(action)) throw Object.assign(new Error('Неизвестное действие'), { status: 400 });
+  const out = { changed: [], deleted: [] };
+  for (const sku of new Set(skus.map(String))) {
+    const s = all[sku];
+    if (!s) continue;
+    if (action === 'delete') { delete all[sku]; out.deleted.push(sku); continue; }
+    let edit;
+    if (action === 'confirm') edit = s.status === 'complained' ? null : { status: 'confirmed' };
+    else if (action === 'dismiss') edit = { status: 'dismissed' };
+    else if (action === 'new') edit = { status: 'new' };
+    else if (action === 'complained') edit = s.complaintDate ? { status: 'complained' } : { complaintDate: mskDate(now) };
+    else edit = { archived: action === 'archive' };
+    if (!edit) continue;
+    all[sku] = applyUserEdit(s, edit, now);
+    out.changed.push(sku);
+  }
+  return out;
+}
+
 // Результат ежедневной перепроверки. check: { exists, photoPercent }.
 // Через сколько дней удалённая копия, которая так и не вернулась, уходит в архив.
 export const ARCHIVE_AFTER_DAYS = 30;

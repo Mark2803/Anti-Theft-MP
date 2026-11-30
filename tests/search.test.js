@@ -173,3 +173,24 @@ test('настройки v2: только поиск по фото, новая �
   assert.equal(again.aiJudge, true);
   assert.deepEqual(normalizeSettings({ v: 2, groups: '5001307208, 5001307209\n1' }).groups, ['5001307208 5001307209']);
 });
+
+test('действия над несколькими карточками: копия, не копия, жалоба, архив, удалить', async () => {
+  const { applyBulk } = await import('../src/common/lifecycle.js');
+  const now = new Date('2026-12-01T09:00:00Z');
+  const mk = (sku, status, extra = {}) => ({ ...newSuspect({ sku, now, source: 'по фото', match: { photo: 90, text: 0 }, product: {}, original: { sku: '1' } }), status, ...extra });
+  const all = { 11111: mk('11111', 'new'), 22222: mk('22222', 'new'), 33333: mk('33333', 'complained', { complaintDate: '2026-11-20' }), 44444: mk('44444', 'confirmed') };
+  let r = applyBulk(all, ['11111', '33333', '99999'], 'confirm', now);
+  assert.deepEqual(r.changed, ['11111']);
+  assert.equal(all['33333'].status, 'complained', 'поданную жалобу не понижаем');
+  applyBulk(all, ['22222'], 'dismiss', now);
+  assert.equal(all['22222'].status, 'dismissed');
+  applyBulk(all, ['44444'], 'complained', now);
+  assert.equal(all['44444'].status, 'complained');
+  assert.equal(all['44444'].complaintDate, '2026-12-01');
+  applyBulk(all, ['11111'], 'archive', now);
+  assert.ok(all['11111'].archived);
+  r = applyBulk(all, ['22222', '11111'], 'delete', now);
+  assert.deepEqual(r.deleted, ['22222', '11111']);
+  assert.deepEqual(Object.keys(all).sort(), ['33333', '44444']);
+  assert.throws(() => applyBulk(all, ['33333'], 'взломать', now));
+});

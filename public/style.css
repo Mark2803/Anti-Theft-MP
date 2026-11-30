@@ -44,7 +44,24 @@ details.box[open] > summary { margin-bottom: 12px; }
 .chips button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .empty-list { color: var(--muted); text-align: center; padding: 30px 0; }
 
-.item { display: grid; grid-template-columns: 250px 1fr 260px; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.item { display: grid; grid-template-columns: 28px 250px 1fr 260px; gap: 14px; padding: 14px 8px; border-top: 1px solid var(--line); border-radius: 10px; }
+.item.sel { background: #eef4ff; }
+.pick { display: flex; align-items: flex-start; padding-top: 4px; cursor: pointer; }
+.pick input, .bulk .check input { width: 20px; height: 20px; cursor: pointer; accent-color: var(--blue); }
+.bulk { position: sticky; top: 64px; z-index: 4; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 8px 10px; margin: 0 0 6px; border-radius: 10px; background: #f7f9fb; }
+.bulk.on { background: #e5eeff; box-shadow: 0 2px 6px #0001; }
+.bulk .check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.bulk button { padding: 6px 12px; font-size: 14px; }
+.view-hint { margin: -4px 0 8px; }
+.search { width: 320px; }
+.sep { width: 1px; background: var(--line); margin: 0 4px; }
+button.link { background: none; padding: 0; color: var(--blue); text-decoration: underline; border-radius: 0; }
+.acts .two { flex-wrap: nowrap; }
+.acts .two button { flex: 1; }
+.more { font-size: 13px; }
+.more > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.more[open] { display: flex; flex-direction: column; gap: 6px; }
+.more .hist ul { max-height: 180px; overflow: auto; }
 .pics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .pics figure { margin: 0; }
 .pics img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 8px; background: #eef2f7; display: block; }
@@ -80,7 +97,9 @@ details.box[open] > summary { margin-bottom: 12px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 10px; z-index: 30; }
 
 @media (max-width: 860px) {
-  .item { grid-template-columns: 1fr; }
+  .item { grid-template-columns: 28px 1fr; }
+  .item .info, .item .acts { grid-column: 2; }
+  .search { width: 100%; }
   .pics { max-width: 320px; }
   .panel, .top { padding-left: 12px; padding-right: 12px; }
 }
