@@ -35,6 +35,7 @@ export async function runSscdCheck({ client, net, links, allMine, mine, pages = 
     await progress(`Нейросеть: выдача по ссылке ${k + 1} из ${links.length}`);
     // Страница за страницей: плитки страницы сразу сверяются, похожие сразу открываются. Листание
     // останавливается после stopAfter страниц подряд без единой копии/спорной (дальше у Ozon — чужие товары).
+    log(`  ссылка ${k + 1}: открываю https://www.ozon.ru/search-by-image?image_id=${id} (страницы — тот же адрес с &page=2, 3…)`);
     log(`  ссылка ${k + 1}: листаю выдачу и сверяю каждую страницу (до ${pages} стр., стоп после ${stopAfter} стр. подряд без похожих)`);
     let n = 0; let skipped = 0;
     const checkTile = async (x) => {
