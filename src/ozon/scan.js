@@ -458,21 +458,28 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       try {
         const dir = modelDir || path.join(path.dirname(logFile), 'models');
         const net = await loadNet({ dir, log });
+        let already = 0; const found0 = stats.found;
         const res = await runSscdCheck({
           client, net, links: settings.checkLinks, allMine, mine, pages: settings.checkPages, log, progress,
           csvFile: path.join(path.dirname(logFile), `sscd-check-${mskDate(new Date())}.csv`),
+          // Похожая плитка — сразу открыть карточку и записать в список (★ в журнале).
+          onRow: async (r) => {
+            if (r.net !== 'copy' && r.algo === 'no') return;
+            if (suspects[r.sku]) { already++; log(`      ${r.sku}: уже в вашем списке находок`); return; }
+            add(r.item, 'по фото', { rank: r.rank || 1, photoK: 0, agent: r.net === 'copy' ? 'copy' : undefined });
+            const c = cands.get(r.sku);
+            if (!c || done.has(c.sku)) return;
+            c.sscd = r.cos;
+            if (outOfPages('проверку находок нейросети')) return;
+            const before = stats.found;
+            await checkCandidate(c);
+            if (stats.found === before) log(`      ${r.sku}: карточку открыл — не записываю (свой магазин, удалена или не похожа целиком)`);
+            await flushSeen();
+          },
         });
+        log(`Нейросеть: записано новых копий ${stats.found - found0}, уже были в списке ${already}`);
         notes.push(res.note);
         stats.sscd = { rows: res.rows, algo: res.algo, net: res.net, onlyNet: res.onlyNet, onlyAlgo: res.onlyAlgo };
-        // Похожие (нейросеть ≥ 75 % или алгоритм «копия»/«спорное») — открыть карточку и записать в список.
-        const hits = res.list.filter((r) => r.net === 'copy' || r.algo !== 'no');
-        for (const r of hits) {
-          add(r.item, 'по фото', { rank: r.rank || 1, photoK: 0, agent: r.net === 'copy' ? 'copy' : undefined });
-          const c = cands.get(r.sku); if (c) c.sscd = r.cos;
-        }
-        const list = hits.map((r) => cands.get(r.sku)).filter((c) => c && !done.has(c.sku));
-        log(`Нейросеть: открываю похожие карточки — ${list.length} (уже в списке или проверены раньше: ${hits.length - list.length})`);
-        if (list.length) await runList(list, 'Нейросеть: проверка похожих карточек');
       } catch (e) {
         if (e instanceof BlockedError) throw e;
         notes.push(`Проверка нейросети не удалась: ${e.message}`);

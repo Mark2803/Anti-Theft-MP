@@ -18,7 +18,7 @@ const pct = (c) => `${Math.round(c * 100)}`;
 
 // client — OzonClient (imageFeed, imageBytes, imagePixels, imageRgb); net — loadSscd(); allMine — свои фото
 // с отпечатками ({ url, h, sku }); mine — свои SKU (в сравнение не идут).
-export async function runSscdCheck({ client, net, links, allMine, mine, pages = 40, log = () => {}, progress = async () => {}, csvFile = '' }) {
+export async function runSscdCheck({ client, net, links, allMine, mine, pages = 40, log = () => {}, progress = async () => {}, csvFile = '', onRow = null }) {
   // Отпечатки нейросети для своих фото.
   const own = [];
   for (const [i, m] of allMine.entries()) {
@@ -58,6 +58,8 @@ export async function runSscdCheck({ client, net, links, allMine, mine, pages = 
       });
       const r = rows.at(-1);
       log(`    ${r.sku}: нейросеть ${pct(r.cos)} % → ${NAMES[r.net]}; алгоритм ${NAMES[r.algo]} ${r.algoPct} %  «${r.title.slice(0, 40)}»`);
+      // Похожую карточку открываем сразу (раньше — только после сверки всей выдачи, и ★ не было видно 10 минут).
+      if (onRow) await onRow(r);
     }
     log(`  ссылка ${k + 1}: сверено ${n} (своих и без фото пропущено ${items.length - n})`);
   }
