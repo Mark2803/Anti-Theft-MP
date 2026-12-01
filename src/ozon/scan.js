@@ -60,6 +60,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
   let error = '';
   let client = null;
   let step = '';
+  let beat = null;
   // Этап (1–4) и примерная оценка, сколько страниц Ozon откроет прогон, — для «осталось ≈ N мин».
   let stage = { n: 0, of: 5, name: 'Подготовка', done: 0, total: 0 };
   let est = 0;
@@ -79,6 +80,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
   try {
     log(`Запуск (${where}, версия ${APP_VERSION})`);
     await progress('Загружаю настройки', true);
+    // «Пульс» раз в минуту: сервер считает прогон законченным, если 3 минуты нет вестей. Раньше долгий шаг без
+    // записей (листание выдачи для проверки нейросети) выглядел на странице как «прогон завершён», хотя робот работал.
+    beat = setInterval(() => { progress(undefined, true).catch(() => {}); }, 60_000);
+    beat.unref?.();
     const data = await repo.bundle();
     const settings = normalizeSettings(data.settings);
     const originals = data.originals || {};
@@ -617,6 +622,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     log(`ОШИБКА: ${e.message}`);
     if (!(e instanceof BlockedError) && !e.fatal) console.error(e);
   } finally {
+    clearInterval(beat);
     stats.pages = client?.pages || 0; stats.images = client?.images || 0;
     await client?.close();
     log(`Готово: страниц ${stats.pages}, фото ${stats.images}, новых копий ${stats.found}, перепроверено ${stats.rechecked}, удалено ${stats.removed}.`);
