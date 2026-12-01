@@ -96,7 +96,7 @@ function render() {
     b.textContent = n === undefined ? b.dataset.label : `${b.dataset.label} · ${n}`;
   }
   $('#view-hint').textContent = VIEW_HINTS[view] || '';
-  const csvView = ['todo', 'dismissed', 'journal', 'shops'].includes(view) ? 'all' : view;
+  const csvView = ['todo', 'disputed', 'dismissed', 'journal', 'shops'].includes(view) ? 'all' : view;
   $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
   renderList();
   renderSettings();
@@ -105,6 +105,7 @@ function render() {
 
 // Подсказка под вкладками: что здесь делать.
 const VIEW_HINTS = {
+  disputed: 'Спорные: фото похоже, но не одно в одно (переделанный слайд, другая обрезка, надписи). Робот присылает их все — решаете вы. Быстро: отметьте галочками («Выбрать все») и нажмите «Копия» или «Не копия»; робот запомнит, и такое же фото больше не предложит.',
   todo: 'Новые находки робота. Посмотрите на пару фото: «Копия» — в «Подать жалобу», «Не копия» — убрать. Можно отметить галочками несколько и решить разом.',
   complain: 'Копии без жалобы. «Скопировать текст жалобы» → подайте в Ozon → «Жалоба подана» (можно вписать № обращения).',
   hanging: 'Жалоба подана, карточка ещё висит. Красным — дольше 7 дней: повод напомнить Ozon.',
@@ -122,12 +123,14 @@ function matchesQuery(x) {
 
 function viewCounts() {
   const out = {};
-  for (const v of ['todo', 'complain', 'hanging', 'removed', 'all', 'dismissed', 'archive']) out[v] = state.suspects.filter((x) => inViewOf(x, v)).length;
+  for (const v of ['todo', 'disputed', 'complain', 'hanging', 'removed', 'all', 'dismissed', 'archive']) out[v] = state.suspects.filter((x) => inViewOf(x, v)).length;
   // Считаем только магазины с копиями (или с вашей отметкой); где все находки — «не копия», не считаем.
   out.shops = (state.sellers || []).filter((m) => m.shown !== false).length;
   return out;
 }
 
+// Спорная находка — фото похоже, но не уверенно (решает Марк глазами).
+function isDisputed(x) { return /спорное/i.test(x.how || ''); }
 function inView(x) { return inViewOf(x, view) && matchesQuery(x); }
 function inViewOf(x, view) {
   const removed = x.state === 'removed';
@@ -135,6 +138,7 @@ function inViewOf(x, view) {
   if (x.archived && view !== 'all') return false;
   switch (view) {
     case 'todo': return !removed && x.status === 'new';
+    case 'disputed': return !removed && x.status === 'new' && isDisputed(x);
     case 'complain': return !removed && x.status === 'confirmed';
     case 'hanging': return !removed && x.status === 'complained';
     case 'removed': return removed && x.status !== 'dismissed';
@@ -182,6 +186,7 @@ function renderShops() {
 // Кнопки действий над выбранными — зависят от раздела.
 const BULK = {
   todo: [['confirm', 'Копия', 'blue'], ['dismiss', 'Не копия', 'red']],
+  disputed: [['confirm', 'Копия', 'blue'], ['dismiss', 'Не копия', 'red']],
   complain: [['complained', 'Жалоба подана сегодня', 'blue'], ['dismiss', 'Не копия', 'ghost'], ['new', 'Вернуть в «Проверить»', 'ghost']],
   hanging: [['archive', 'В архив', 'ghost'], ['confirm', 'Вернуть в «Подать жалобу»', 'ghost']],
   removed: [['archive', 'В архив', 'blue']],
@@ -230,7 +235,7 @@ function renderList() {
         <figure>${pic(pair.theirs || x.image)}<figcaption>Их</figcaption></figure>
       </div>
       <div class="info">
-        <div class="ttl"><a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a> ${badge}</div>
+        <div class="ttl"><a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a> ${badge}${isDisputed(x) && x.status === 'new' ? ' <span class="tag disputed">спорное</span>' : ''}</div>
         <div class="name">${esc(x.title || '—')}</div>
         <div class="meta">Продавец: ${x.sellerUrl ? `<a href="${esc(x.sellerUrl)}" target="_blank" rel="noopener">${esc(x.seller || '—')}</a>` : esc(x.seller || '—')}</div>
         <div class="meta">Фото: <b>${x.photoPercent} %</b>${x.photoNow !== undefined && x.photoNow !== x.photoPercent ? ` (сейчас ${x.photoNow} %)` : ''}${x.textPercent ? ` · описание: <b>${x.textPercent} %</b>` : ''} · найдена ${fmtDate(x.foundAt)}</div>

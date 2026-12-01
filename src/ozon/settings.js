@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS = {
   shopQueries: ['смола', 'ча гао', 'чайная паста', 'габа'],
   shopSearchPages: 5,   // страниц выдачи на каждое слово внутри магазина
   autoShopScan: true,   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
-  aiJudge: true,        // спорные пары фото показывать дешёвой модели Claude Haiku (нужен ключ ANTHROPIC_API_KEY)
+  aiJudge: false,       // спорные пары фото показывать дешёвой модели Claude Haiku (нужен ключ ANTHROPIC_API_KEY)
   aiMaxPerRun: 40,      // не больше стольких обращений к ИИ за прогон
   similarBlocks: true,  // смотреть «Похожие товары» на своих карточках
   minPhoto: 60,         // без ИИ: спорную пару фото (не «уверенная копия») считать находкой, если совпадение не ниже (новая шкала 30.11.2026)
@@ -49,7 +49,7 @@ const list = (v, max, re) => [...new Set((Array.isArray(v) ? v : String(v || '')
 
 // Проверка и приведение настроек из интерфейса.
 // Версия настроек. v2 (30.11.2026): только поиск по фото — запросы выключаются; новая шкала совпадения фото — порог 60.
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 4;
 
 export function normalizeSettings(input = {}) {
   const d = DEFAULT_SETTINGS;
@@ -57,6 +57,8 @@ export function normalizeSettings(input = {}) {
   if ((Number(input.v) || 1) < 2 && Object.keys(input).length) {
     input = { ...input, searchByQueries: false, minPhoto: 60, photoPerSku: Math.max(Number(input.photoPerSku) || 0, d.photoPerSku) };
   }
+  // v4 (01.12.2026): ИИ выключен — спорное Марк смотрит глазами сам.
+  if ((Number(input.v) || 1) < 4 && Object.keys(input).length) input = { ...input, aiJudge: false };
   // v3 (01.12.2026): проверка магазинов целиком требует больше страниц — старый предел 400 обрывал прогон.
   if ((Number(input.v) || 1) < 3 && Object.keys(input).length && (Number(input.maxPagesPerRun) || 0) <= 400) {
     input = { ...input, maxPagesPerRun: d.maxPagesPerRun };

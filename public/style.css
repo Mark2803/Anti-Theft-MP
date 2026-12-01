@@ -139,3 +139,5 @@ button.link { background: none; padding: 0; color: var(--blue); text-decoration:
 .shops button { padding: 5px 10px; font-size: 13px; }
 .tag.thief { background: #ffe3e6; color: var(--red); }
 .tag.okshop { background: #eef2f7; color: var(--muted); }
+
+.tag.disputed { background: #fff3cd; color: #7a5a00; }

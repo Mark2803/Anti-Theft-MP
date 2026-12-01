@@ -165,12 +165,12 @@ test('настройки v2: только поиск по фото, новая �
   assert.equal(old.searchByQueries, false);
   assert.equal(old.minPhoto, 60);
   assert.equal(old.photoPerSku, 6);
-  assert.equal(old.v, 3);
+  assert.equal(old.v, 4);
   const again = normalizeSettings({ ...old, searchByQueries: true, minPhoto: 70 });
   assert.equal(again.searchByQueries, true, 'после перехода Марк может снова включить запросы');
   assert.equal(again.minPhoto, 70);
   assert.equal(again.autoShopScan, true);
-  assert.equal(again.aiJudge, true);
+  assert.equal(again.aiJudge, false, 'ИИ выключен: спорное Марк смотрит сам');
   assert.deepEqual(normalizeSettings({ v: 2, groups: '5001307208, 5001307209\n1' }).groups, ['5001307208 5001307209']);
 });
 

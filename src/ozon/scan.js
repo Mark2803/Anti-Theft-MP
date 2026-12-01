@@ -375,10 +375,11 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
           stats.ai = (stats.ai || 0) + 1;
           if (a.copy && a.confidence >= 60) how = `спорное фото, ИИ: копия (${a.confidence} %)`;
           else log(`  ${c.sku}: спорное фото, ИИ: не копия (${a.confidence} %)`);
-        } else if (v.photo >= settings.minPhoto) how = 'спорное фото — проверьте глазами';
-        // В магазине, где уже есть копии, спорное фото тоже показываем (без ИИ иначе терялись
-        // переделанные слайды: совпадение ~0,7, «42 %»).
-        else if (fromShop) how = 'спорное фото в магазине с копиями — проверьте глазами';
+        } else {
+          // Решение Марка 01.12.2026: без ИИ ВСЕ спорные находки — к нему на «Проверку глазами»
+          // (бесплатно). Раньше спорные ниже minPhoto отбрасывались — терялись переделанные слайды.
+          how = fromShop ? 'спорное фото (магазин с копиями) — проверьте глазами' : 'спорное фото — проверьте глазами';
+        }
       }
       if (!how && v.text >= settings.minText) how = 'совпадает описание';
       if (!how && v.verdict === 'maybe') stats.maybeSkipped = (stats.maybeSkipped || 0) + 1;
