@@ -17,6 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
+import { APP_VERSION } from './src/common/version.js';
 import { normalizeSettings, DEFAULT_SETTINGS, pagesForDay } from './src/ozon/settings.js';
 
 const cfg = {
@@ -134,7 +135,7 @@ async function ozonState() {
   suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
   for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
   const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
-  return { today: mskDate(), runMode: cfg.runMode, sellers, quality: decisionStats(suspects), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  return { today: mskDate(), version: APP_VERSION, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
@@ -251,6 +252,13 @@ const server = http.createServer(async (req, res) => {
         let found = false;
         await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // Очистить историю прогонов и журнал (находки и магазины не трогаем).
+      if (p === '/api/ozon/runs/clear' && req.method === 'POST') {
+        await update(FILES.runs, [], () => []);
+        writeFileSync(FILES.log, '');
+        return send(res, 200, { ok: true });
       }
 
       // «Начать заново» (просьба Марка 01.12.2026): стереть находки, магазины, отметки «проверено»,

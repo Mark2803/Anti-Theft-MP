@@ -116,6 +116,9 @@ test('настройки: слова для поиска внутри магаз
   const s = normalizeSettings({});
   assert.deepEqual(s.shopQueries, ['смола', 'ча гао', 'чайная паста', 'габа']);
   assert.equal(s.shopSearchPages, 5);
+  assert.equal(normalizeSettings({ v: 2, maxPagesPerRun: 400 }).maxPagesPerRun, 700, 'старый предел 400 обрывал прогон');
+  assert.equal(normalizeSettings({ v: 2, maxPagesPerRun: 900 }).maxPagesPerRun, 900);
+  assert.equal(normalizeSettings({ v: 3, maxPagesPerRun: 300 }).maxPagesPerRun, 300);
   assert.deepEqual(normalizeSettings({ shopQueries: 'габа\nсмола габа' }).shopQueries, ['габа', 'смола габа']);
 });
 
@@ -137,4 +140,27 @@ test('прогон: магазин с непроверенной находко�
   assert.match(data.suspects['2000002'].source, /магазин \(поиск\)/);
   assert.ok(!w.opened.includes('3000001'), 'посторонний товар магазина не открывался');
   assert.ok(data.sellers[SHOP]?.lastScan, 'магазин отмечен проверенным');
+});
+
+test('предел страниц: прогон не обрывается ошибкой, а аккуратно останавливается с пометкой', async () => {
+  const now = new Date();
+  const old = newSuspect({ sku: '2000001', now, source: 'по фото', match: { photo: 95, text: 0 }, product: { title: 'Смола', seller: 'Вор', sellerUrl: `https://www.ozon.ru/seller/${SHOP}/`, images: [IMG('ours-logo')] }, original: { sku: '1000001' } });
+  const data = {
+    settings: { mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: false, similarBlocks: false, aiJudge: false, maxPagesPerRun: 10, v: 3 },
+    originals: {}, suspects: { 2000001: old }, seen: {}, sellers: {},
+  };
+  const w = fakeWorld();
+  // Бесконечный каталог магазина: на каждой странице новые товары.
+  const pageJson = w.client.pageJson.bind(w.client);
+  let k = 0;
+  w.client.pageJson = async (p) => (p.startsWith(`/seller/${SHOP}/`)
+    ? (w.client.pages++, tiles(Array.from({ length: 8 }, () => [String(4000000 + k++), 'Кастрюля', IMG('pot')])))
+    : pageJson(p));
+  const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
+  let run;
+  const repo = { ...memoryRepo(data), async addRun(r) { run = r; } };
+  const r = await main({ repo, makeClient: () => w.client, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  assert.ok(!r.error, r.error);
+  assert.ok(w.client.pages <= 10, `страниц ${w.client.pages}: ${w.asked.join(' ')}`);
+  assert.ok(run.notes.some((n) => /предела страниц/.test(n)));
 });

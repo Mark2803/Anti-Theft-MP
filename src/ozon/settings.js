@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS = {
   minText: 40,          // с какого совпадения описания (%) считать кандидатом
   delayMinSec: 8,       // пауза между страницами Ozon, секунды (случайная в этих пределах)
   delayMaxSec: 15,
-  maxPagesPerRun: 400,  // предохранитель: больше страниц за один прогон не открываем
+  maxPagesPerRun: 700,  // предохранитель: больше страниц за прогон не открываем (≈ 2 часа ночью); робот останавливается аккуратно, остаток — в следующий прогон
 };
 
 const clampInt = (v, lo, hi, def) => {
@@ -49,13 +49,17 @@ const list = (v, max, re) => [...new Set((Array.isArray(v) ? v : String(v || '')
 
 // Проверка и приведение настроек из интерфейса.
 // Версия настроек. v2 (30.11.2026): только поиск по фото — запросы выключаются; новая шкала совпадения фото — порог 60.
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 
 export function normalizeSettings(input = {}) {
   const d = DEFAULT_SETTINGS;
   if (!input || typeof input !== 'object') input = {};
   if ((Number(input.v) || 1) < 2 && Object.keys(input).length) {
     input = { ...input, searchByQueries: false, minPhoto: 60, photoPerSku: Math.max(Number(input.photoPerSku) || 0, d.photoPerSku) };
+  }
+  // v3 (01.12.2026): проверка магазинов целиком требует больше страниц — старый предел 400 обрывал прогон.
+  if ((Number(input.v) || 1) < 3 && Object.keys(input).length && (Number(input.maxPagesPerRun) || 0) <= 400) {
+    input = { ...input, maxPagesPerRun: d.maxPagesPerRun };
   }
   const s = {
     v: SETTINGS_VERSION,

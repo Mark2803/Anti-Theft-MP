@@ -156,6 +156,11 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/pc/status') {
       return send(res, 200, { running: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.log), schedule: cfg.schedule, task: await scheduleInfo(), hasToken: Boolean(cfg.token), hasAiKey: Boolean(cfg.aiKey || process.env.ANTHROPIC_API_KEY) });
     }
+    if (p === '/api/pc/clear-log' && req.method === 'POST') {
+      if (scanRunning(PATHS.lock)) return send(res, 409, { error: 'Идёт прогон — журнал очистится после него' });
+      try { writeFileSync(PATHS.log, ''); } catch { /* файла ещё нет */ }
+      return send(res, 200, { ok: true });
+    }
     if (p === '/api/pc/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
     if (p === '/api/pc/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
     if (p === '/api/pc/schedule' && req.method === 'POST') {

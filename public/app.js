@@ -1,4 +1,5 @@
 // Интерфейс «Антивора». Обычный JS без сборки.
+import { APP_VERSION } from './version.js';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SKU_RE = /^\d{5,12}$/;
@@ -78,6 +79,9 @@ function render() {
   // Как часто робот угадывает — по вашим отметкам «Копия / Не копия» (на них он и учится).
   const q = (state.quality || []).filter((m) => m.yes + m.no > 0);
   if (q.length) info += `<p class="hint">По вашим отметкам: ${q.map((m) => `«${esc(m.how)}» — копий ${m.yes}, не копий ${m.no}${m.open ? `, ждут ${m.open}` : ''}`).join('; ')}. Робот запоминает ваши решения: такое же фото, отмеченное «не копия», больше не предлагает, а фото подтверждённой копии узнаёт у других SKU.</p>`;
+  // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
+  if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
+  else if (last && last.where === 'компьютер' && last.version !== state.version) info = `<p class="err">Последний прогон сделала старая версия робота на компьютере${last.version ? ` (${esc(last.version)})` : ''}. Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
   $('#run-info').innerHTML = info;
   $('#run-now').disabled = !!r.running;
   $('#run-now').hidden = state.runMode === 'pc';
@@ -384,6 +388,29 @@ $('#q').addEventListener('input', (e) => { query = e.target.value.trim(); render
 $('#run-now').addEventListener('click', async () => {
   try { await api('ozon/run', { method: 'POST', body: '{}' }); toast('Робот запущен. Прогон занимает около часа.'); setTimeout(load, 3000); } catch (e) { toast(e.message); }
 });
+// История прогонов: таблица последних 30 прогонов и кнопка «Очистить историю».
+$('#show-runs').addEventListener('click', () => {
+  const box = $('#runs');
+  if (!box.hidden) { box.hidden = true; return; }
+  const rows = state.runs || [];
+  box.innerHTML = `${rows.length ? `<table class="shops"><thead><tr><th>Когда</th><th>Где</th><th>Страниц</th><th>Кандидатов</th><th>Подробно</th><th>Новых копий</th><th>Удалено</th><th></th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td>${dt(r.startedAt)}</td><td>${esc(r.where || '')}${r.version ? `<div class="hint">${esc(r.version)}</div>` : ''}</td><td>${r.pages ?? ''}</td><td>${r.candidates ?? ''}</td><td>${r.detailed ?? ''}</td><td><b>${r.found ?? ''}</b></td><td>${r.removed ?? ''}</td><td>${r.error ? `<span class="err">${esc(r.error)}</span>` : ''}</td></tr>`).join('')}
+    </tbody></table>` : '<p class="hint">Истории прогонов нет.</p>'}
+    <div class="row"><button class="red" id="runs-clear" type="button">Очистить историю прогонов и журнал</button>
+    <span class="hint">Находки, магазины и настройки не трогаются. Стереть всё найденное — «Начать заново» внизу страницы.</span></div>`;
+  box.hidden = false;
+  $('#runs-clear').onclick = async () => {
+    if (!confirm('Очистить историю прогонов и журнал? Найденные копии останутся.')) return;
+    try {
+      await api('ozon/runs/clear', { method: 'POST', body: '{}' });
+      if (PC) await api('pc/clear-log', { method: 'POST', body: '{}' }).catch(() => {});
+      box.hidden = true; $('#log').hidden = true;
+      toast('История прогонов очищена'); await load();
+    } catch (e) { toast(e.message); }
+  };
+});
+$('#go-reset').addEventListener('click', () => { const d = $('#reset-box'); d.open = true; d.scrollIntoView({ behavior: 'smooth' }); });
+
 $('#show-log').addEventListener('click', async () => {
   const l = $('#log');
   if (!l.hidden) { l.hidden = true; return; }
