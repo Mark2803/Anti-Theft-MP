@@ -5,13 +5,13 @@
 // Страница доступна только с этого компьютера и только по ссылке с секретным ключом.
 import http from 'node:http';
 import { spawn, execFile } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, openSync, readSync, closeSync, unlinkSync, appendFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, saveConfig, PATHS, HOME } from './config.js';
-import { setSchedule, removeSchedule, scheduleInfo } from './schedule.js';
+import { setSchedule, removeSchedule, scheduleInfo, POWERSHELL } from './schedule.js';
 import { scanRunning } from '../src/ozon/files.js';
 import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
@@ -65,6 +65,25 @@ function stopScan() {
   if (!pid) return false;
   if (WIN) execFile(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
   else process.kill(pid);
+  return true;
+}
+
+// Принудительное завершение (просьба Марка 01.12.2026): закрыть прогон, даже если он завис или «потерялся»:
+// процесс прогона (по файлу scan.lock и по командной строке scan-pc.js), Chrome робота (только профиль
+// chrome-profile-v2 — личный Chrome Марка не трогаем), убрать scan.lock, записать в журнал и на сервер.
+// Найденное уже лежит на сервере и не удаляется.
+async function forceStop(cfg) {
+  const pid = (() => { try { return Number(readFileSync(PATHS.lock, 'utf8')) || 0; } catch { return 0; } })();
+  const run = (file, args) => new Promise((done) => execFile(file, args, { windowsHide: true, timeout: 30_000 }, () => done()));
+  if (WIN) {
+    if (pid) await run(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F']);
+    const ps = "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*scan-pc.js*') -or ($_.Name -in 'chrome.exe','msedge.exe' -and $_.CommandLine -like '*chrome-profile-v2*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+    await run(POWERSHELL, ['-NoProfile', '-Command', ps]);
+  } else if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* уже нет */ } }
+  try { unlinkSync(PATHS.lock); } catch { /* нет файла */ }
+  const line = `${new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}  Прогон остановлен вручную (принудительно). Найденное сохранено.`;
+  try { appendFileSync(PATHS.log, `${line}\n`); } catch { /* нет файла */ }
+  try { if (cfg.token) await remoteRepo(cfg.server, cfg.token).progress({ running: false }, `${line}\n`, false); } catch { /* сервер недоступен */ }
   return true;
 }
 
@@ -163,6 +182,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/pc/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
     if (p === '/api/pc/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
+    if (p === '/api/pc/force-stop' && req.method === 'POST') return send(res, 200, { ok: await forceStop(cfg) });
     if (p === '/api/pc/schedule' && req.method === 'POST') {
       let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
       const time = String(b.time || cfg.schedule.time);
