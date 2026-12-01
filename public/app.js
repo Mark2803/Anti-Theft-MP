@@ -293,7 +293,7 @@ async function bulk(action, skus) {
   } catch (err) { toast(err.message); }
 }
 
-const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoStopEmpty', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun'];
+const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoStopEmpty', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun', 'checkPages'];
 function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;

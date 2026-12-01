@@ -278,3 +278,33 @@ test('товары своего магазина (даже не из поля «
   assert.match(log, /своих пропущено 1/);
   assert.match(log, /Свой магазин «chaynyy-master-ozon»: товаров 1/);
 });
+
+test('нейросеть по ссылке Марка: каждая плитка — в журнал, похожие открываются и записываются в список с SKU и магазином', async () => {
+  const data = {
+    settings: { mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: false, similarBlocks: false, aiProvider: 'none', shopQueries: [], sscdCheck: true, checkLinks: ['https://www.ozon.ru/search-by-image?image_id=aaxbb'] },
+    originals: {}, suspects: {}, seen: {}, sellers: {},
+  };
+  const repo = { ...memoryRepo(data), async addRun() {} };
+  const w = fakeWorld();
+  // Копия с чужой обложкой (2000002): алгоритм по обложке молчит, нейросеть говорит «копия».
+  const feed = [
+    { sku: '1000001', title: 'своя', images: [IMG('ours')], path: '/product/tovar-1000001/' },
+    { sku: '2000001', title: 'Смола шу пуэра, 50 г', images: [IMG('ours-logo')], path: '/product/tovar-2000001/' },
+    { sku: '2000002', title: 'Бодрящий напиток', images: [IMG('other')], path: '/product/tovar-2000002/' },
+    { sku: '3000001', title: 'Кастрюля', images: [IMG('pot')], path: '/product/tovar-3000001/' },
+  ];
+  w.client.imageFeed = async (id, pages, opts) => { assert.equal(id, 'aaxbb'); assert.equal(pages, 3); const items = feed.map((x, i) => ({ ...x, rank: i + 1, page: 1 })); await opts?.onPage?.(items, 1); return items; };
+  w.client.imageRgb = async (url) => url;
+  const loadNet = async () => ({ size: 4, async embed(url) { return /pot/.test(url) ? [0, 1] : [1, 0]; } });
+  const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
+  const r = await main({ repo, makeClient: () => w.client, loadNet, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  assert.ok(!r.error, r.error);
+  const log = readFileSync(path.join(dir, 'log.txt'), 'utf8');
+  assert.match(log, /2000002: нейросеть 100 % → копия/);
+  assert.match(log, /3000001: нейросеть 0 % → нет/);
+  assert.ok(data.suspects['2000001'] && data.suspects['2000002'], 'обе копии записаны в список');
+  assert.equal(data.suspects['2000002'].seller, 'Вор');
+  assert.match(data.suspects['2000002'].how, /нейросеть|фото/);
+  assert.ok(!data.suspects['1000001'] && !data.suspects['3000001']);
+  assert.ok(!w.opened.includes('3000001'), 'непохожую не открывали');
+});

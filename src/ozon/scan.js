@@ -177,29 +177,6 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       log(`Свой магазин «${slug}»: товаров ${mine.size - before} — в сравнение и базу не идут`);
     }
 
-    // Проверочный режим: нейросеть SSCD против нынешней сверки на выдачах по ссылкам Марка.
-    // Находки не меняет — только цифры в журнал, заметку прогона и таблицу рядом с журналом.
-    if (settings.sscdCheck && !settings.checkLinks.length) { log('! Проверка нейросети включена, но ссылок нет — вставьте их в «Ссылки для проверки» и сохраните настройки'); notes.push('Проверка нейросети: нет ссылок'); }
-    else if (!settings.sscdCheck) log(`Проверка нейросети выключена${settings.checkLinks.length ? ` (ссылок ${settings.checkLinks.length}, галочка не стоит)` : ''}`);
-    if (settings.sscdCheck && settings.checkLinks.length) {
-      setStage(1, 'Проверка нейросети', settings.checkLinks.length);
-      log(`Проверка нейросети: ссылок ${settings.checkLinks.length}, до ${settings.photoResultPages} стр. каждая`);
-      try {
-        const dir = modelDir || path.join(path.dirname(logFile), 'models');
-        const net = await loadNet({ dir, log });
-        const res = await runSscdCheck({
-          client, net, links: settings.checkLinks, allMine, mine, pages: settings.photoResultPages, log, progress,
-          csvFile: path.join(path.dirname(logFile), `sscd-check-${mskDate(new Date())}.csv`),
-        });
-        notes.push(res.note);
-        stats.sscd = { rows: res.rows, algo: res.algo, net: res.net, onlyNet: res.onlyNet, onlyAlgo: res.onlyAlgo };
-      } catch (e) {
-        if (e instanceof BlockedError) throw e;
-        notes.push(`Проверка нейросети не удалась: ${e.message}`);
-        log(`! Проверка нейросети не удалась: ${e.message}`);
-      }
-      await progress(undefined, true);
-    }
 
     // Лучшее совпадение карточки с каждым своим оригиналом: сначала по вердикту сверки, затем по проценту.
     const RANK = { copy: 2, maybe: 1, no: 0 };
@@ -408,6 +385,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       let how = '';
       if (learned?.kind === 'copy') { how = `то же фото, что у подтверждённой копии ${learned.sku}`; stats.learnedCopy++; } else
       if (v.verdict === 'copy') how = 'фото совпадает уверенно';
+      else if (c.sscd !== undefined && c.agent === 'copy') { how = `нейросеть: копия (${Math.round(c.sscd * 100)} %) — проверьте глазами`; stats.sscdFound = (stats.sscdFound || 0) + 1; }
       else if (c.agent === 'copy') { how = 'ИИ-агент по выдаче поиска по фото: копия'; stats.agentCopy = (stats.agentCopy || 0) + 1; }
       else if (c.agent === 'unsure') { how = 'спорное фото — ИИ-агент не уверен — проверьте глазами'; stats.agentUnsure = (stats.agentUnsure || 0) + 1; }
       else if (v.verdict === 'maybe') {
@@ -469,6 +447,40 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       const s = seen[c.sku];
       return !(s && s.v === SEEN_V && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
     };
+    // Нейросеть по ссылкам Марка (01.12.2026): выдача по ссылке → каждая плитка сверяется с его фото алгоритмом
+    // и нейросетью SSCD (журнал по каждой плитке) → похожие сразу открываются как обычные кандидаты:
+    // карточка, SKU, магазин, запись в список. Свои товары пропускаются.
+    if (settings.sscdCheck && !settings.checkLinks.length) { log('! Проверка нейросети включена, но ссылок нет — вставьте их в «Ссылки для проверки» и сохраните настройки'); notes.push('Проверка нейросети: нет ссылок'); }
+    else if (!settings.sscdCheck) log(`Проверка нейросети выключена${settings.checkLinks.length ? ` (ссылок ${settings.checkLinks.length}, галочка не стоит)` : ''}`);
+    if (settings.sscdCheck && settings.checkLinks.length) {
+      setStage(3, 'Нейросеть: выдача по вашей ссылке', settings.checkLinks.length);
+      log(`Проверка нейросети: ссылок ${settings.checkLinks.length}, до ${settings.checkPages} стр. каждая`);
+      try {
+        const dir = modelDir || path.join(path.dirname(logFile), 'models');
+        const net = await loadNet({ dir, log });
+        const res = await runSscdCheck({
+          client, net, links: settings.checkLinks, allMine, mine, pages: settings.checkPages, log, progress,
+          csvFile: path.join(path.dirname(logFile), `sscd-check-${mskDate(new Date())}.csv`),
+        });
+        notes.push(res.note);
+        stats.sscd = { rows: res.rows, algo: res.algo, net: res.net, onlyNet: res.onlyNet, onlyAlgo: res.onlyAlgo };
+        // Похожие (нейросеть ≥ 75 % или алгоритм «копия»/«спорное») — открыть карточку и записать в список.
+        const hits = res.list.filter((r) => r.net === 'copy' || r.algo !== 'no');
+        for (const r of hits) {
+          add(r.item, 'по фото', { rank: r.rank || 1, photoK: 0, agent: r.net === 'copy' ? 'copy' : undefined });
+          const c = cands.get(r.sku); if (c) c.sscd = r.cos;
+        }
+        const list = hits.map((r) => cands.get(r.sku)).filter((c) => c && !done.has(c.sku));
+        log(`Нейросеть: открываю похожие карточки — ${list.length} (уже в списке или проверены раньше: ${hits.length - list.length})`);
+        if (list.length) await runList(list, 'Нейросеть: проверка похожих карточек');
+      } catch (e) {
+        if (e instanceof BlockedError) throw e;
+        notes.push(`Проверка нейросети не удалась: ${e.message}`);
+        log(`! Проверка нейросети не удалась: ${e.message}`);
+      }
+      await progress(undefined, true);
+    }
+
     // Главный способ — поиск по фото. По одной группе своих товаров: обложка — каждый прогон,
     // остальные фото — по очереди (photoExtraPerRun за прогон).
     const photoJobs = settings.photoSearch ? photoPlan(groups, settings, now) : [];

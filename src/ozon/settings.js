@@ -36,7 +36,8 @@ export const DEFAULT_SETTINGS = {
   // Проверочный режим нейросети (01.12.2026): ссылки на выдачи поиска по фото, на которых робот сравнит
   // нынешнюю сверку и нейросеть SSCD. Находки не меняются. Модель (~98 МБ) скачивается один раз.
   sscdCheck: false,
-  checkLinks: [],   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
+  checkLinks: [],
+  checkPages: 3,        // сколько страниц выдачи по ссылке листать (копии Марка — на первых страницах)   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
   // Какой ИИ смотрит выдачу и спорные пары (решение Марка 01.12.2026: выбирать самому). 'none' — без ИИ.
   // Ключи — не здесь, а на сервере (data/ozon/ai-keys.json), у каждого ИИ свой.
   aiProvider: 'deepseek',
@@ -101,6 +102,7 @@ export function normalizeSettings(input = {}) {
     knownSkus: list((Array.isArray(input.knownSkus) ? input.knownSkus.join(' ') : String(input.knownSkus ?? '')).split(/[^\d]+/), 1000, /^\d{5,12}$/),
     autoShopScan: input.autoShopScan === undefined ? d.autoShopScan : Boolean(input.autoShopScan),
     sscdCheck: Boolean(input.sscdCheck),
+    checkPages: clampInt(input.checkPages, 1, 60, d.checkPages),
     checkLinks: list(input.checkLinks ?? d.checkLinks, 10, /image_id=[A-Za-z0-9]+/).map((x) => x.slice(0, 400)),
     aiProvider: ['none', ...PROVIDER_IDS].includes(input.aiProvider) ? input.aiProvider : d.aiProvider,
     aiModels: Object.fromEntries(PROVIDER_IDS.map((k) => [k, String(input.aiModels?.[k] || d.aiModels[k]).trim().slice(0, 120) || d.aiModels[k]])),

@@ -12,6 +12,7 @@ export function imageIdFrom(link) {
   return m ? m[1] : '';
 }
 
+const NAMES = { copy: 'копия', maybe: 'спорное', no: 'нет' };
 const band = (c) => (c >= SSCD_COPY ? 'copy' : c >= 0.6 ? 'maybe' : 'no');
 const pct = (c) => `${Math.round(c * 100)}`;
 
@@ -53,8 +54,10 @@ export async function runSscdCheck({ client, net, links, allMine, mine, pages = 
         link: k + 1, page: x.page || 0, rank: x.rank || 0, sku: x.sku, title: x.title || '',
         href: x.path ? `https://www.ozon.ru${x.path}` : `https://www.ozon.ru/product/${x.sku}/`,
         algo: m?.verdict || 'no', algoPct: m?.percent ?? 0, algoMine: m?.mine ? allMine.find((a) => a.url === m.mine)?.sku || '' : '',
-        cos: best.c, net: band(best.c), netMine: best.sku,
+        cos: best.c, net: band(best.c), netMine: best.sku, item: x,
       });
+      const r = rows.at(-1);
+      log(`    ${r.sku}: нейросеть ${pct(r.cos)} % → ${NAMES[r.net]}; алгоритм ${NAMES[r.algo]} ${r.algoPct} %  «${r.title.slice(0, 40)}»`);
     }
     log(`  ссылка ${k + 1}: сверено ${n} (своих и без фото пропущено ${items.length - n})`);
   }
@@ -72,7 +75,6 @@ export function summarize(rows, { log = () => {}, csvFile = '' } = {}) {
   log(`Алгоритм: копий ${algo.copy}, спорных ${algo.maybe}`);
   log(`Нейросеть: копий (≥ ${pct(SSCD_COPY)} %) ${net.copy}, спорных (60–${pct(SSCD_COPY)} %) ${net.maybe}`);
   log(`Нейросеть по ступеням: ≥ 90 % — ${bins[0]}, 75–90 % — ${bins[1]}, 60–75 % — ${bins[2]}, 50–60 % — ${bins[3]}, < 50 % — ${bins[4]}`);
-  const NAMES = { copy: 'копия', maybe: 'спорное', no: 'нет' };
   const table = {};
   for (const a of ['copy', 'maybe', 'no']) {
     table[a] = Object.fromEntries(['copy', 'maybe', 'no'].map((b) => [b, count((r) => r.algo === a && r.net === b)]));
@@ -92,5 +94,5 @@ export function summarize(rows, { log = () => {}, csvFile = '' } = {}) {
     try { writeFileSync(csvFile, `﻿${head.join(';')}\n${body.join('\n')}\n`); log(`Таблица со всеми товарами: ${csvFile}`); } catch (e) { log(`  таблицу не записал: ${e.message}`); }
   }
   const note = `Проверка нейросети: сверено ${rows.length}; алгоритм — копий ${algo.copy}, спорных ${algo.maybe}; нейросеть — копий ${net.copy}, спорных ${net.maybe}; только нейросеть: ${onlyNet.length}, только алгоритм: ${onlyAlgo.length}`;
-  return { rows: rows.length, algo, net, bins, table, onlyNet: onlyNet.length, onlyAlgo: onlyAlgo.length, note };
+  return { list: rows, rows: rows.length, algo, net, bins, table, onlyNet: onlyNet.length, onlyAlgo: onlyAlgo.length, note };
 }

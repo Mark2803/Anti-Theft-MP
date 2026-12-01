@@ -150,11 +150,12 @@
         <label>Магазин вора: страниц при проверке<input type="number" name="shopMaxPages" min="1" max="60"></label>
         <label>Поиск внутри магазина: страниц на слово<input type="number" name="shopSearchPages" min="1" max="10"></label>
         <label>ИИ: не больше обращений за прогон<input type="number" name="aiMaxPerRun" min="0" max="300"></label>
+        <label>Нейросеть: страниц выдачи по ссылке<input type="number" name="checkPages" min="1" max="60"></label>
       </div>
       <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть «Похожие товары» на своих карточках</label>
       <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon (главный способ)</label>
       <label class="check"><input type="checkbox" name="autoShopScan"> Нашли уверенную копию — сразу проверить весь магазин продавца и взять на контроль</label>
-      <label class="check"><input type="checkbox" name="sscdCheck"> Проверка нейросети (SSCD): в начале прогона сравнить нынешнюю сверку фото и нейросеть на выдачах по ссылкам ниже. Находки не меняются, итог — в «Журнале прогона». Только на компьютере; модель (~98 МБ) скачается один раз</label>
+      <label class="check"><input type="checkbox" name="sscdCheck"> Нейросеть (SSCD): в начале прогона пролистать выдачи по ссылкам ниже, сверить каждый товар с вашими фото и похожие сразу открыть и записать в список (на «Проверку глазами»). Только на компьютере; модель (~98 МБ) скачается один раз</label>
       <label>Ссылки для проверки — выдачи поиска по фото Ozon (адрес с image_id=…), по одной в строке<textarea name="checkLinks" rows="3" placeholder="https://www.ozon.ru/search-by-image?image_id=…"></textarea></label>
       <div id="ai-key-row">
         <label>ИИ для проверки копий (смотрит выдачу поиска по фото и спорные пары)
