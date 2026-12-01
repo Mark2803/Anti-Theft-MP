@@ -5,7 +5,7 @@
 // и запускает прогон робота вручную.
 import http from 'node:http';
 import { readFile, stat, open } from 'node:fs/promises';
-import { mkdirSync, openSync } from 'node:fs';
+import { mkdirSync, openSync, existsSync, copyFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHmac, createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -251,6 +251,26 @@ const server = http.createServer(async (req, res) => {
         let found = false;
         await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // «Начать заново» (просьба Марка 01.12.2026): стереть находки, магазины, отметки «проверено»,
+      // историю прогонов и журнал. Настройки остаются всегда; свои карточки — по выбору.
+      // Обучение на отметках «копия / не копия» хранится в самих находках — сбрасывается вместе с ними.
+      if (p === '/api/ozon/reset' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (b.confirm !== 'СБРОС') return fail(res, 400, 'BAD', 'Нужно подтверждение');
+        const saved = await readJson(FILES.run, {});
+        if (scanRunning() || (saved.running && Date.now() - (saved.at || 0) < 180_000)) return fail(res, 409, 'BUSY', 'Сейчас идёт прогон — дождитесь конца или остановите его');
+        const backup = path.join(DIR, `backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+        mkdirSync(backup, { recursive: true });
+        const names = ['suspects', 'seen', 'sellers', 'runs', ...(b.keepOriginals === false ? ['originals'] : [])];
+        for (const n of names) {
+          if (existsSync(FILES[n])) copyFileSync(FILES[n], path.join(backup, path.basename(FILES[n])));
+          await update(FILES[n], n === 'runs' ? [] : {}, () => (n === 'runs' ? [] : {}));
+        }
+        writeFileSync(FILES.run, JSON.stringify({ running: false }));
+        writeFileSync(FILES.log, '');
+        return send(res, 200, { ok: true, cleared: names, backup: path.basename(backup) });
       }
 
       // Сразу несколько карточек: копия / не копия / жалоба подана / архив / удалить из списка.

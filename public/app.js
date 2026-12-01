@@ -392,6 +392,18 @@ $('#show-log').addEventListener('click', async () => {
 });
 
 $('#settings').addEventListener('input', (e) => { e.currentTarget.dataset.dirty = '1'; });
+$('#resetAll').addEventListener('click', async () => {
+  const keepOriginals = $('#resetKeepOriginals').checked;
+  if (!confirm(`Стереть все найденные копии, магазины, историю прогонов и журнал${keepOriginals ? '' : ' и свои карточки'}? Настройки останутся.`)) return;
+  const word = prompt('Чтобы подтвердить, напишите слово СБРОС');
+  if ((word || '').trim().toUpperCase() !== 'СБРОС') { toast('Сброс отменён'); return; }
+  try {
+    await api('ozon/reset', { method: 'POST', body: JSON.stringify({ confirm: 'СБРОС', keepOriginals }) });
+    toast('Всё сброшено. Запустите проверку — робот начнёт с нуля.');
+    await load();
+  } catch (e) { toast(e.message); }
+});
+
 $('#settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget; const body = {};
