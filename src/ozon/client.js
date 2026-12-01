@@ -358,6 +358,48 @@ export class OzonClient {
   // Ответ: [{ sku, title, images, path }] или null, если не получилось (тогда в журнал — что
   // робот видел, и снимок экрана).
   async photoSearch(bytes, imageUrl = '', resultPages = 1) {
+    // Главный путь (01.12.2026): тот же запрос, что делает сам сайт, без нажатий в окне —
+    // фото отправляется в /api/composer-api.bx/_action/searchByImageUpload (поле file), Ozon отвечает
+    // imageId, выдача — /search/?image_id=ID (по ~8 товаров на страницу, листаем, пока есть новые).
+    // Проверено в браузере: по обложке «Смола шу пуэра» первые 4 страницы — почти одни копии.
+    try {
+      const viaApi = await this.photoSearchApi(bytes, resultPages);
+      if (viaApi) return viaApi;
+    } catch (e) { if (e instanceof BlockedError) throw e; this.log(`  поиск по фото через запрос не сработал (${e.message}) — пробую через окошко`); }
+    return this.photoSearchUi(bytes, imageUrl, resultPages);
+  }
+
+  async photoSearchApi(bytes, resultPages) {
+    await this.pace();
+    this.pages++;
+    const b64 = Buffer.from(await this.toJpeg(bytes).catch(() => Buffer.from(bytes))).toString('base64');
+    const r = await this.page.evaluate(async (data) => {
+      try {
+        const bin = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        const fd = new FormData();
+        fd.append('file', new Blob([bin], { type: 'image/jpeg' }), 'photo.jpg');
+        const res = await fetch('/api/composer-api.bx/_action/searchByImageUpload', { method: 'POST', credentials: 'include', body: fd });
+        return { status: res.status, text: await res.text() };
+      } catch (e) { return { status: 0, text: String(e) }; }
+    }, b64);
+    if (looksBlocked(r.status, r.text) && r.status !== 0) throw new BlockedError('Ozon ограничил доступ во время поиска по фото');
+    let id = '';
+    try { id = JSON.parse(r.text).imageId || ''; } catch { /* не JSON */ }
+    if (!id) { this.log(`  поиск по фото: Ozon не принял фото (${r.status}: ${String(r.text).slice(0, 120)})`); return null; }
+    const products = [];
+    const seen = new Set();
+    for (let n = 1; n <= resultPages; n++) {
+      const j = await this.pageJson(`/search/?image_id=${id}${n > 1 ? `&page=${n}` : ''}`);
+      const more = j.notFound ? [] : extractProducts(j).filter((x) => !seen.has(x.sku));
+      more.forEach((x) => { seen.add(x.sku); products.push(x); });
+      if (!more.length) break;
+    }
+    products.forEach((x, i) => { x.rank = i + 1; });
+    this.log(`  поиск по фото: товаров ${products.length}`);
+    return products;
+  }
+
+  async photoSearchUi(bytes, imageUrl = '', resultPages = 1) {
     await this.pace();
     this.pages++;
     const page = this.page;
@@ -368,7 +410,8 @@ export class OzonClient {
     const seenLabels = [];
 
     // Окошко поиска по фото открыто?
-    const urlField = () => page.locator('input[placeholder*="URL" i], input[placeholder*="изображени" i], textarea[placeholder*="URL" i]').first();
+    // У поля нет подсказки внутри: надпись «Вставьте изображение или URL-ссылку» стоит рядом (01.12.2026).
+    const urlField = () => page.locator('input[placeholder*="URL" i], input[placeholder*="изображени" i], textarea[placeholder*="URL" i], input[type="text"]:not([name="text"])').first();
     const popupOpen = async () => (await urlField().isVisible().catch(() => false)) || (await page.getByText(/загрузите фото|перетащите/i).first().isVisible().catch(() => false));
 
     // 1) Найти значок камеры: маленький элемент в правой части строки поиска, левее синей кнопки «Найти».

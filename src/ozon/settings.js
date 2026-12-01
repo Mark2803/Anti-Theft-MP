@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS = {
   photoSearch: true,    // искать через «поиск по фото» Ozon — главный способ
   photoPerSku: 6,       // сколько фото каждой группы своих товаров участвуют в поиске по фото (обложка + слайды)
   photoExtraPerRun: 6,  // обложка каждой группы ищется в каждый прогон; остальных фото — столько за прогон, по кругу
-  photoResultPages: 2,  // сколько страниц выдачи поиска по фото смотреть
+  photoResultPages: 6,  // сколько страниц выдачи поиска по фото смотреть (по ~8 товаров; дальше идёт чужое)
   photoDeepTop: 3,      // первые N товаров выдачи по 2-му, 3-му… фото открывать целиком, даже если обложка другая
   groups: [],           // ручные группы своих товаров (строка — SKU через пробел); остальные робот группирует сам
   searchByQueries: false, // дополнительно искать по поисковым запросам (названиям) — по решению Марка 30.11.2026 выключено
@@ -50,7 +50,7 @@ const list = (v, max, re) => [...new Set((Array.isArray(v) ? v : String(v || '')
 
 // Проверка и приведение настроек из интерфейса.
 // Версия настроек. v2 (30.11.2026): только поиск по фото — запросы выключаются; новая шкала совпадения фото — порог 60.
-export const SETTINGS_VERSION = 4;
+export const SETTINGS_VERSION = 5;
 
 export function normalizeSettings(input = {}) {
   const d = DEFAULT_SETTINGS;
@@ -58,6 +58,8 @@ export function normalizeSettings(input = {}) {
   if ((Number(input.v) || 1) < 2 && Object.keys(input).length) {
     input = { ...input, searchByQueries: false, minPhoto: 60, photoPerSku: Math.max(Number(input.photoPerSku) || 0, d.photoPerSku) };
   }
+  // v5 (01.12.2026): выдача поиска по фото — ~8 товаров на страницу, копии идут до 4–6-й страницы.
+  if ((Number(input.v) || 1) < 5 && Object.keys(input).length && (Number(input.photoResultPages) || 0) < 6) input = { ...input, photoResultPages: 6 };
   // v4 (01.12.2026): ИИ выключен — спорное Марк смотрит глазами сам.
   if ((Number(input.v) || 1) < 4 && Object.keys(input).length) input = { ...input, aiJudge: false };
   // v3 (01.12.2026): проверка магазинов целиком требует больше страниц — старый предел 400 обрывал прогон.
@@ -75,7 +77,7 @@ export function normalizeSettings(input = {}) {
     photoSearch: input.photoSearch === undefined ? d.photoSearch : Boolean(input.photoSearch),
     photoPerSku: clampInt(input.photoPerSku, 1, 10, d.photoPerSku),
     photoExtraPerRun: clampInt(input.photoExtraPerRun, 0, 40, d.photoExtraPerRun),
-    photoResultPages: clampInt(input.photoResultPages, 1, 5, d.photoResultPages),
+    photoResultPages: clampInt(input.photoResultPages, 1, 12, d.photoResultPages),
     photoDeepTop: clampInt(input.photoDeepTop, 0, 10, d.photoDeepTop),
     groups: list(Array.isArray(input.groups) ? input.groups : String(input.groups ?? '').split('\n'), 50).map((g) => g.replace(/[^\d]+/g, ' ').trim()).filter((g) => g.split(' ').length > 1),
     searchByQueries: input.searchByQueries === undefined ? d.searchByQueries : Boolean(input.searchByQueries),
