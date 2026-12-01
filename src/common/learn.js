@@ -7,11 +7,23 @@
 // Чистые функции — покрыты тестами.
 import { compareImages } from './similarity.js';
 
+// Спорное фото принимаем, только если пару поддерживает что-то кроме узора картинки: похожее название
+// (без веса), похожее описание или несколько похожих фото в их карточке. Без этого «спорное» — почти
+// всегда чужой товар похожей стилистики (ошибка 01.12.2026: чай и травы магазина moschaytorg).
+export const TOPIC_TITLE = 25;
+export function topicSupport({ title = 0, text = 0, nMatch = 0 } = {}, minText = 40) {
+  if (title >= TOPIC_TITLE) return true;
+  if (text >= minText) return true;
+  return nMatch >= 3; // у настоящих копий похожи 5–7 фото; у чужого чая бывает 2 (проверено 01.12.2026)
+}
+
+// autoDismissed — «не копию» поставил робот сам (чистка ложных), а не Марк: на этом не учимся.
+const byMark = (s) => !s.autoDismissed;
 const isCopy = (s) => s.status === 'confirmed' || s.status === 'complained' || (s.state === 'removed' && s.status !== 'dismissed' && s.status !== 'new');
 
 // Примеры из отметок Марка: { negatives: [...], positives: [...] } — только находки с отпечатком фото.
 export function examples(suspects) {
-  const list = Object.values(suspects || {}).filter((s) => s.pair?.th);
+  const list = Object.values(suspects || {}).filter((s) => s.pair?.th && byMark(s));
   return { negatives: list.filter((s) => s.status === 'dismissed'), positives: list.filter(isCopy) };
 }
 
@@ -110,7 +122,7 @@ export function predict(weights, s) {
 
 export function learnModel(suspects) {
   const all = Object.values(suspects || {});
-  const decided = all.filter((s) => isDisputed(s) && (s.status === 'dismissed' || isCopy(s)));
+  const decided = all.filter((s) => isDisputed(s) && byMark(s) && (s.status === 'dismissed' || isCopy(s)));
   const pct = (s) => Number(s.photoPercent) || 0;
   const yes = decided.filter(isCopy).map(pct);
   const no = decided.filter((s) => s.status === 'dismissed').map(pct);

@@ -188,7 +188,10 @@ export function compareImages(a, b) {
   let verdict = 'no';
   // Хэш тоже должен быть хоть немного согласен (или картинки совпали почти полностью — например, зеркально).
   if (corr >= COPY.corr && !colorOff && (p <= 20 || corr >= 0.95)) verdict = 'copy';
-  else if (corr >= COPY.maybeCorr || (p <= 6 && !colorOff)) verdict = 'maybe';
+  // «Спорное» — только если и цвет близок: иначе рассыпной чай, мята, лемонграсс на тёмном фоне
+  // «похожи» на нашу смолу по узору (ошибка 01.12.2026: магазин moschaytorg).
+  // Очень высокая корреляция (≥ 0,9) — цвет не учитываем: обрезка сдвигает сетку цветов 4×4.
+  else if ((corr >= COPY.maybeCorr || p <= 6) && (!colorOff || corr >= 0.9)) verdict = 'maybe';
   // Процент для Марка: 0,5 → 0 %, 1 → 100 %; «не копия» не выше 49 %.
   let percent = Math.max(0, Math.min(100, Math.round(((corr - 0.5) / 0.5) * 100)));
   if (verdict === 'no') percent = Math.min(percent, 49);

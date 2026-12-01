@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = {
   // поиск по этим словам с фильтром продавца находит их сразу. Найденные так товары открываются целиком.
   shopQueries: ['смола', 'ча гао', 'чайная паста', 'габа'],
   shopSearchPages: 5,   // страниц выдачи на каждое слово внутри магазина
+  knownSkus: [],        // «Известные нарушители» — SKU копий, найденные Марком сам: мерка полноты и затравка магазинов
   autoShopScan: true,   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
   aiJudge: false,       // спорные пары фото показывать дешёвой модели Claude Haiku (нужен ключ ANTHROPIC_API_KEY)
   aiMaxPerRun: 40,      // не больше стольких обращений к ИИ за прогон
@@ -81,6 +82,7 @@ export function normalizeSettings(input = {}) {
     shopMaxPages: clampInt(input.shopMaxPages, 1, 60, d.shopMaxPages),
     shopQueries: list(input.shopQueries ?? d.shopQueries, 20).map((q) => q.slice(0, 60)),
     shopSearchPages: clampInt(input.shopSearchPages, 1, 10, d.shopSearchPages),
+    knownSkus: list((Array.isArray(input.knownSkus) ? input.knownSkus.join(' ') : String(input.knownSkus ?? '')).split(/[^\d]+/), 1000, /^\d{5,12}$/),
     autoShopScan: input.autoShopScan === undefined ? d.autoShopScan : Boolean(input.autoShopScan),
     aiJudge: input.aiJudge === undefined ? d.aiJudge : Boolean(input.aiJudge),
     aiMaxPerRun: clampInt(input.aiMaxPerRun, 0, 300, d.aiMaxPerRun),

@@ -164,3 +164,48 @@ test('предел страниц: прогон не обрывается оши
   assert.ok(w.client.pages <= 10, `страниц ${w.client.pages}: ${w.asked.join(' ')}`);
   assert.ok(run.notes.some((n) => /предела страниц/.test(n)));
 });
+
+test('спорное фото принимается, только если сходится ещё что-то (проверено на реальных данных 01.12.2026)', async () => {
+  const { topicSupport } = await import('../src/common/learn.js');
+  // «чай смола габа, шу пуэр смола» — настоящая копия-переделка: название 31 %, похоже 1–2 фото.
+  assert.equal(topicSupport({ title: 31, text: 0, nMatch: 1 }), true);
+  // Чай с бергамотом из moschaytorg: название 7 %, «похожи» 2 фото — чужой товар.
+  assert.equal(topicSupport({ title: 7, text: 0, nMatch: 2 }), false);
+  assert.equal(topicSupport({ title: 0, text: 0, nMatch: 1 }), false); // мята
+  assert.equal(topicSupport({ title: 0, text: 55, nMatch: 1 }), true); // описание списано
+  assert.equal(topicSupport({ title: 10, text: 0, nMatch: 5 }), true); // много одинаковых фото
+});
+
+test('магазин только со спорными непроверенными находками не попадает в список и не проверяется', () => {
+  const now = new Date('2026-12-01T03:00:00Z');
+  const mk = (sku, how) => ({ ...newSuspect({ sku, now, source: 'по фото', match: { photo: 45, text: 0, how }, product: { title: 't', seller: 'Мосчайторг', sellerUrl: 'https://www.ozon.ru/seller/moschaytorg/', images: [] }, original: { sku: '1' } }) });
+  const [m] = sellersSummary([mk('1', 'спорное фото — проверьте глазами'), mk('2', 'спорное фото — проверьте глазами')], {}, now);
+  assert.equal(m.shown, false); assert.equal(m.due, false); assert.equal(m.disputed, 2);
+  const [m2] = sellersSummary([mk('1', 'спорное фото — проверьте глазами'), mk('3', 'фото совпадает уверенно')], {}, now);
+  assert.equal(m2.shown, true); assert.equal(m2.due, true);
+});
+
+test('прогон: мусорная спорная находка убирается роботом (на ней он не учится), известные нарушители добавляются', async () => {
+  const { learnModel, examples } = await import('../src/common/learn.js');
+  const now = new Date();
+  const junk = newSuspect({ sku: '3000001', now, source: 'по фото', match: { photo: 45, text: 0, how: 'спорное фото — проверьте глазами', pair: { mine: IMG('ours'), theirs: IMG('pot'), th: { p: '0' } } }, product: { title: 'Кастрюля эмалированная 3 л', seller: 'Посуда', sellerUrl: 'https://www.ozon.ru/seller/posuda/', images: [IMG('pot')] }, original: { sku: '1000001' } });
+  const data = {
+    settings: { v: 4, mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: false, similarBlocks: false, aiJudge: false, knownSkus: '2000002 9999999' },
+    originals: {}, suspects: { 3000001: junk }, seen: {}, sellers: {},
+  };
+  let run;
+  const repo = { ...memoryRepo(data), async addRun(r) { run = r; } };
+  const w = fakeWorld();
+  const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
+  const r = await main({ repo, makeClient: () => w.client, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  assert.ok(!r.error, r.error);
+  assert.equal(data.suspects['3000001'].status, 'dismissed');
+  assert.equal(data.suspects['3000001'].autoDismissed, true);
+  assert.match(data.suspects['3000001'].history.at(-1).text, /Робот убрал/);
+  assert.equal(learnModel(data.suspects).marks, 0, 'отметки робота — не ваши, на них не учимся');
+  assert.equal(examples(data.suspects).negatives.length, 0);
+  // Известный нарушитель 2000002 (копия 2-го слайда) — добавлен из списка; 9999999 не открылся.
+  assert.ok(data.suspects['2000002']);
+  assert.match(data.suspects['2000002'].source, /ваш список/);
+  assert.ok(run.notes.some((n) => /Известные нарушители \(2\): робот сам нашёл 0, добавлено из списка 2/.test(n)), run.notes.join(' | '));
+});

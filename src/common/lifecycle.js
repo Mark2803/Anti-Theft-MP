@@ -31,6 +31,7 @@ export function newSuspect({ sku, now = new Date(), source, match, product, orig
     pair: match.pair || null,
     how: match.how || '',
     ...(match.features ? { features: match.features } : {}),
+    ...(match.rulesV ? { rulesV: match.rulesV } : {}),
     source,
     status: 'new',
     foundAt: day,
@@ -110,6 +111,7 @@ export const ARCHIVE_AFTER_DAYS = 30;
 export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {}) {
   const day = mskDate(now);
   const out = { ...s, history: [...(s.history || [])], lastCheckAt: day };
+  if (check.rulesV) out.rulesV = check.rulesV;
   const note = (text, kind) => {
     const last = out.history.at(-1);
     if (kind && last?.kind === kind) {
@@ -124,7 +126,8 @@ export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {})
   // убираем в «Не копия» с пояснением; решения Марка не трогаем.
   if (check.falseMatch && s.status === 'new') {
     out.status = 'dismissed';
-    out.history.push({ at: day, text: `Ложная находка: совпадение было с чужим фото в своей карточке, сейчас фото совпадает на ${check.photoPercent ?? 0} % — робот убрал в «Не копия»` });
+    out.autoDismissed = true; // поставил робот — на таких отметках он не учится
+    out.history.push({ at: day, text: check.falseReason ? `Робот убрал в «Не копия»: ${check.falseReason}` : `Ложная находка: совпадение было с чужим фото в своей карточке, сейчас фото совпадает на ${check.photoPercent ?? 0} % — робот убрал в «Не копия»` });
     if (typeof check.photoPercent === 'number') out.photoNow = check.photoPercent;
     return out;
   }
@@ -219,19 +222,19 @@ export function sellersSummary(suspects, sellers = {}, now = new Date()) {
   for (const x of suspects) {
     const slug = sellerSlug(x.sellerUrl);
     if (!slug) continue;
-    const m = map.get(slug) || { slug, name: x.seller || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0 };
+    const m = map.get(slug) || { slug, name: x.seller || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0, disputed: 0 };
     if (x.status === 'dismissed') m.dismissed++;
     else {
       m.total++;
       if (x.state === 'removed') m.removed++;
-      else if (x.status === 'new') m.toCheck++;
+      else if (x.status === 'new') { m.toCheck++; if (/спорное/i.test(x.how || '')) m.disputed++; }
       else if (x.status === 'confirmed') m.confirmed++;
       else if (x.status === 'complained') m.complained++;
     }
     map.set(slug, m);
   }
   for (const [slug, s] of Object.entries(sellers)) {
-    if (!map.has(slug)) map.set(slug, { slug, name: s.name || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0 });
+    if (!map.has(slug)) map.set(slug, { slug, name: s.name || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0, disputed: 0 });
   }
   const today = mskDate(now);
   return [...map.values()].map((m) => {
@@ -242,11 +245,13 @@ export function sellersSummary(suspects, sellers = {}, now = new Date()) {
     const watch = !thief && s.status === 'watch';
     // «Под подозрением» — есть находки (не «не копия»), но Марк их ещё не подтвердил.
     // Такой магазин робот один раз проверяет целиком: копии обычно лежат пачкой (исправление 01.12.2026).
-    const suspect = !thief && !watch && s.status !== 'ok' && m.total > 0;
+    // Только спорные непроверенные находки магазин «под подозрение» не ставят (ошибка 01.12.2026: moschaytorg).
+    const sure = m.total - m.disputed;
+    const suspect = !thief && !watch && s.status !== 'ok' && sure > 0;
     const due = ((thief || watch) && (s.rescan || !s.lastScan || daysBetween(s.lastScan, today) >= SHOP_RESCAN_DAYS))
       || (suspect && (s.rescan || !s.lastScan));
     // Показывать ли в списке: магазин, где все находки — «не копия», и без отметок, — не нарушитель.
-    const shown = m.total > 0 || thief || watch || s.status === 'ok';
+    const shown = sure > 0 || thief || watch || s.status === 'ok';
     return { ...m, status: s.status || '', thief, watch, suspect, shown, lastScan: s.lastScan || '', scanned: s.scanned || 0, rescan: Boolean(s.rescan), due, note: s.note || '' };
   }).sort((a, b) => b.thief - a.thief || b.total - a.total);
 }

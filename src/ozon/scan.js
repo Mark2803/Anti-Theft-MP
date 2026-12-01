@@ -15,7 +15,7 @@ import { imageHashes, bestImageMatch, textSimilarity, titleSimilarity } from '..
 import { newSuspect, needsRecheck, sellersSummary, sellerSlug } from '../common/lifecycle.js';
 import { groupOriginals, parseGroups, photoPlan, baseTitle } from '../common/groups.js';
 import { makeAiJudge, AI_MODEL } from '../common/ai-judge.js';
-import { examples, learnedVerdict, learnModel, applyModel } from '../common/learn.js';
+import { examples, learnedVerdict, learnModel, applyModel, topicSupport } from '../common/learn.js';
 import { compareImages } from '../common/similarity.js';
 import { extractProducts, extractProduct, sellerIdFrom } from './parse.js';
 import { normalizeSettings, pagesForDay, isMySeller } from './settings.js';
@@ -26,6 +26,8 @@ import { localRepo } from './repo.js';
 
 // Метка товаров, найденных поиском внутри магазина с копиями (их открываем всегда).
 export const SHOP_SEARCH = 'магазин (поиск)';
+export const KNOWN = 'ваш список нарушителей';
+const RULES_V = 5; // версия правил «спорного» (5 — с цветом и подтверждением названием/описанием/фото, 01.12.2026)
 const SEEN_V = 3;               // версия правил отсева; при смене все кандидаты проверяются заново
 const SUSPECT_SHOPS_PER_RUN = 6; // магазинов «под подозрением» (впервые) за прогон — чтобы хватило страниц на поиск по фото
 const AUTO_SHOPS_PER_RUN = 5;    // магазинов с новой уверенной копией — целиком в том же прогоне
@@ -179,7 +181,9 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
 
     // --- 2. Перепроверка найденных ---
     const now = new Date();
-    const toRecheck = Object.values(suspects).filter((x) => needsRecheck(x, now));
+    // Спорные, найденные по старым правилам, перепроверяются сразу (даже если найдены сегодня).
+    const oldDisputed = (x) => x.status === 'new' && /спорное/i.test(x.how || '') && x.rulesV !== RULES_V && !x.archived;
+    const toRecheck = Object.values(suspects).filter((x) => needsRecheck(x, now) || oldDisputed(x));
     setStage(2, 'Перепроверка найденных копий', toRecheck.length);
     let falseCleared = 0;
     for (const [k, s] of toRecheck.entries()) {
@@ -190,7 +194,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         const known = String(s.url || '').replace(/^https:\/\/www\.ozon\.ru/, '');
         const { pages } = await client.productPages(s.sku, 0, /\/product\/[^/]*-\d+\/?$/.test(known) ? known : '');
         const p = pages[0]?.notFound ? { exists: false } : extractProduct(pages, s.sku);
-        check = { exists: p.exists };
+        check = { exists: p.exists, rulesV: RULES_V };
         if (p.exists) {
           const o = fresh[s.originalSku] || originals[s.originalSku];
           const hashed = await hashAll(p.images, 10);
@@ -200,6 +204,13 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
             check.verdict = m?.verdict || 'no';
             // Старая находка, где «моё» фото было чужим (его больше нет в своей карточке), и сейчас не копия.
             if (s.status === 'new' && s.pair?.mine && !o.images.some((i) => i.url === s.pair.mine) && check.verdict !== 'copy') check.falseMatch = true;
+            // Спорная находка, которую новые правила не пропустили бы (цвет другой или ничего, кроме узора, не сходится).
+            else if (s.status === 'new' && /спорное/i.test(s.how || '') && !/копия/.test(s.how || '') && check.verdict !== 'copy') {
+              const nMatch = hashed.filter((x) => o.images.some((i) => i.h && compareImages(i.h, x.h).verdict !== 'no')).length;
+              const title = titleSimilarity(baseTitle(o.title), baseTitle(p.title));
+              if (check.verdict === 'no') { check.falseMatch = true; check.falseReason = 'спорное фото — по новой сверке (с цветом) не похоже'; }
+              else if (!topicSupport({ title, text: s.textPercent || 0, nMatch }, settings.minText)) { check.falseMatch = true; check.falseReason = `спорное фото, а название (${title} %), описание и остальные фото не похожи — чужой товар`; }
+            }
           }
         }
       } catch (e) {
@@ -212,7 +223,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       else if (s.state !== 'removed' && next?.state === 'removed') { stats.removed++; log(`✔ Удалена: ${s.sku}`); }
       if (s.state === 'removed' && next?.state === 'active') { stats.returned++; log(`! Вернулась в продажу: ${s.sku}`); }
     }
-    if (falseCleared) { notes.push(`Убрано ложных находок старой версии: ${falseCleared}`); log(`Ложных находок старой версии убрано: ${falseCleared}`); }
+    if (falseCleared) { notes.push(`Робот сам убрал ложных находок: ${falseCleared} (в «Не копии», с причиной в истории)`); log(`Ложных находок убрано: ${falseCleared}`); }
 
     // --- 3. Кандидаты ---
     const cands = new Map();
@@ -325,6 +336,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const markSeen = (c) => { seenNew[c.sku] = { img: c.images[0] || '', at: today, v: SEEN_V }; };
     const flushSeen = async () => { if (Object.keys(seenNew).length) { await repo.saveSeen(seenNew); seenNew = {}; } };
     const newShops = new Map();
+    const foundNow = new Map(); // SKU → откуда найден в этом прогоне
     // магазины находок этого прогона → проверить целиком в этом же прогоне (newShops, строка выше)
     const learnedEx = examples(suspects); // отметки Марка «копия / не копия» — робот на них учится
     const model = learnModel(suspects);   // выученные пороги и веса признаков пары (только по самой паре фото)
@@ -341,7 +353,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       const tile = await hashAll(c.images, 6);
       const quick = tile.length ? bestImageMatch(allMine, tile) : null;
       const titleSim = Math.max(0, ...origTitles.map((t) => titleSimilarity(t, baseTitle(c.title))));
-      const open = (quick && quick.verdict !== 'no')
+      const fromKnown = c.sources.has(KNOWN);
+      const open = fromKnown || (quick && quick.verdict !== 'no')
         // По 2-му, 3-му… фото: обложка в выдаче может быть своя у вора — верх выдачи смотрим целиком.
         || (fromPhoto && c.photoK > 0 && c.rank <= settings.photoDeepTop)
         // Магазин вора: товары нашей тематики открываем целиком — вор мог взять не обложку.
@@ -387,6 +400,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
           // (бесплатно). Раньше спорные ниже minPhoto отбрасывались — терялись переделанные слайды.
           // Выученное по его отметкам (только по самой паре фото) может убрать явно «не копию»
           // или пометить «скорее копия».
+          if (!topicSupport(features, settings.minText)) {
+            log(`  ${c.sku}: спорное фото ${v.photo} %, но название (${features.title} %), описание и остальные фото не похожи — пропускаю`);
+            stats.maybeSkipped = (stats.maybeSkipped || 0) + 1; markSeen(c); return null;
+          }
           const m = applyModel(model, { photoPercent: v.photo, features, pair: v.pair });
           if (m?.skip && v.text < settings.minText) {
             log(`  ${c.sku}: спорное фото ${v.photo} % — ${m.skip}, пропускаю`);
@@ -397,15 +414,19 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       }
       if (!how && v.text >= settings.minText) how = 'совпадает описание';
       if (!how && v.verdict === 'maybe') stats.maybeSkipped = (stats.maybeSkipped || 0) + 1;
+      // Из списка «Известные нарушители» — добавляем всегда (вы уже видели копию сами), с честной пометкой.
+      if (!how && fromKnown) how = v.verdict === 'no' ? 'из вашего списка нарушителей — фото робот не узнал, проверьте' : 'из вашего списка нарушителей — спорное фото';
       if (!how) { markSeen(c); return null; }
-      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair ? { ...v.pair, th: theirH } : null, how, features }, product: p, original: v.original });
+      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair ? { ...v.pair, th: theirH } : null, how, features, rulesV: RULES_V }, product: p, original: v.original });
       await repo.addSuspect(s);
+      foundNow.set(c.sku, s.source);
       stats.found++;
       log(`★ Найдена копия ${c.sku} (оригинал ${v.original.sku}): фото ${v.photo} %, текст ${v.text} %, ${how}, продавец «${p.seller}»`);
       const slug = sellerSlug(p.sellerUrl);
       const sure = v.verdict === 'copy' || how.startsWith('спорное фото, ИИ') || learned?.kind === 'copy';
       // Магазин найденной копии — проверить целиком в этом же прогоне (уверенные — первыми).
-      if (slug && !mySlugs.includes(slug) && (!newShops.has(slug) || sure)) newShops.set(slug, { name: p.seller || slug, sure: sure || newShops.get(slug)?.sure });
+      // Только уверенные копии: спорная находка магазин целиком не открывает (магазин — после вашей отметки «Копия»).
+      if (sure && slug && !mySlugs.includes(slug) && !newShops.has(slug)) newShops.set(slug, { name: p.seller || slug, sure });
       return s;
     };
 
@@ -434,6 +455,16 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     est = (client?.pages || 0) + Math.ceil(todo.length * 0.35) * 2 + 2;
     log(`Кандидатов: ${cands.size}, новых для проверки: ${todo.length}`);
     await runList(todo, 'Подробная проверка кандидатов');
+
+    // «Известные нарушители» (настройка): мерка полноты — сколько из них робот нашёл САМ (по фото,
+    // в магазинах, в «Похожих»). Не найденные сам — открываем напрямую: их магазины тоже проверятся.
+    if (settings.knownSkus.length) {
+      const self = settings.knownSkus.filter((sku) => (suspects[sku] && !String(suspects[sku].source || '').includes(KNOWN)) || foundNow.has(sku));
+      const left = settings.knownSkus.filter((sku) => !suspects[sku] && !foundNow.has(sku) && !mine.has(sku) && !seen[sku]?.deleted);
+      await runList(left.map((sku) => ({ sku, title: '', images: [], path: '', sources: new Set([KNOWN]), rank: 999, photoK: 99 })), 'Известные нарушители');
+      const t = `Известные нарушители (${settings.knownSkus.length}): робот сам нашёл ${self.length}, добавлено из списка ${left.length}`;
+      notes.push(t); log(t);
+    }
 
     // Нашли уверенную копию → сразу весь магазин этого продавца (и потом раз в неделю).
     if (settings.autoShopScan) {
