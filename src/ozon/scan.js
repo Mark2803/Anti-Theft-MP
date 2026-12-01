@@ -182,7 +182,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     if (ai) log(`ИИ-проверка спорных пар включена (${AI_MODEL}, не больше ${settings.aiMaxPerRun} обращений)`);
     // ИИ-агент по выдаче поиска по фото: одна страница выдачи (до 12 плиток) — один запрос.
     const agent = settings.aiJudge && settings.photoSearch ? await makeAgent({ apiKey: aiKey, maxCalls: settings.maxPagesPerRun, log }) : null;
-    if (agent) log(`ИИ-агент смотрит выдачу поиска по фото (${AI_MODEL}, страница — один запрос)`);
+    if (agent) log(`ИИ-агент смотрит выдачу поиска по фото (${agent.model || AI_MODEL}, страница — один запрос)`);
     else if (settings.aiJudge && !aiKey) log('ИИ-агент включён в настройках, но ключ ИИ не введён — работаю алгоритмом');
     const askAi = async (pair) => {
       if (!ai || !pair?.mine || !pair?.theirs) return null;
