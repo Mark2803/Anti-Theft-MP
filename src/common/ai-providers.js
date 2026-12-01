@@ -120,15 +120,25 @@ export async function makeVision(cfg = {}, { fetchImpl = globalThis.fetch } = {}
       const content = parts.map((x) => (x.jpeg ? { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${x.jpeg}` } } : { type: 'text', text: x.text }));
       const body = { model: wire, messages: [{ role: 'user', content }] };
       // У новых моделей OpenAI — max_completion_tokens (в него входят и «размышления»).
-      if (id === 'openai') body.max_completion_tokens = Math.max(maxTokens, 2000); else { body.max_tokens = maxTokens; body.temperature = 0; }
+      // Qwen у Яндекса и новые модели DeepSeek сначала «размышляют», и размышления съедают лимит ответа —
+      // ответ приходил пустым («Unexpected end of JSON input», 01.12.2026). Лимит с запасом + просьба не размышлять.
+      if (id === 'openai') body.max_completion_tokens = Math.max(maxTokens, 2000); else { body.max_tokens = Math.max(maxTokens, 6000); body.temperature = 0; }
+      if (id === 'yandex' || id === 'deepseek') content.push({ type: 'text', text: 'Reply immediately with the JSON only, no reasoning. /no_think' });
       let res;
       try {
         res = await fetchImpl(`${p.base}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(90_000) });
       } catch (e) { throw new AiError(`нет связи с ${p.name}`, String(e.message || e)); }
       if (!res.ok) throw classify(res.status, await readErr(res), model);
-      const j = await res.json();
-      const m = j.choices?.[0]?.message?.content;
-      const text = Array.isArray(m) ? m.map((x) => x.text || '').join('') : String(m || '');
+      const raw = await res.text();
+      let j;
+      try { j = JSON.parse(raw); } catch { throw new AiError(`${p.name} ответил не JSON`, `${res.status}: ${raw.slice(0, 200)}`); }
+      const ch = j.choices?.[0] || {};
+      const m = ch.message?.content;
+      let text = Array.isArray(m) ? m.map((x) => x.text || '').join('') : String(m || '');
+      // Ответ только в «размышлениях» — берём JSON оттуда.
+      const thoughts = String(ch.message?.reasoning_content || ch.message?.reasoning || '');
+      if (!text.includes('{') && thoughts.includes('{')) text = thoughts.slice(thoughts.lastIndexOf('{', thoughts.lastIndexOf('{"tiles"') >= 0 ? thoughts.lastIndexOf('{"tiles"') : thoughts.length));
+      if (!text.trim()) throw new AiError(`${p.name} прислал пустой ответ${ch.finish_reason === 'length' ? ' — модель исчерпала лимит на «размышления»' : ''}`, `finish_reason=${ch.finish_reason || '?'}, токенов ${j.usage?.prompt_tokens || 0}+${j.usage?.completion_tokens || 0}; ${raw.slice(0, 200)}`);
       return { text, inTok: j.usage?.prompt_tokens || 0, outTok: j.usage?.completion_tokens || 0 };
     },
   };
@@ -140,7 +150,7 @@ export async function testVision(cfg, deps) {
     const v = await makeVision(cfg, deps);
     const r = await v.ask([{ jpeg: TEST_JPEG }, { text: 'What is the main color of this image? Answer with JSON only: {"color":"..."}' }], { maxTokens: 50 });
     let color = '';
-    try { color = parseJson(r.text).color || ''; } catch { /* ответил не JSON — не страшно */ }
+    try { color = parseJson(r.text).color || ''; } catch { return { ok: false, text: `${PROVIDERS[cfg.provider].name} отвечает, но не в нужном виде (нужен JSON): «${String(r.text).slice(0, 150)}»` }; }
     return { ok: true, model: v.model, text: `Работает: ${PROVIDERS[cfg.provider].name}, модель ${v.model}, картинку видит${color ? ` (цвет: «${color}»)` : ''}. Запрос: ${r.inTok} + ${r.outTok} токенов` };
   } catch (e) {
     return { ok: false, text: e instanceof AiError ? e.message : String(e.message || e) };

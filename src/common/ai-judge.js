@@ -59,7 +59,7 @@ function meter(v, maxCalls, log, who) {
     try {
       const r = await v.ask(parts, opts);
       inTok += r.inTok; outTok += r.outTok;
-      return parseJson(r.text);
+      try { return parseJson(r.text); } catch { throw new AiError('ответ не похож на JSON', String(r.text).slice(0, 200)); }
     } catch (e) {
       if (e instanceof AiError && e.fatal) { failed = true; log(`${who} выключен до конца прогона: ${e.message}`); } else log(`${who}: ${e.message || e} — решаю алгоритмом`);
       return null;

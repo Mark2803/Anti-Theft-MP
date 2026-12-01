@@ -6,7 +6,7 @@ import { makeVision, testVision, classify, parseJson } from '../src/common/ai-pr
 
 const okFetch = (reply, seen) => async (url, init) => {
   seen.push({ url, init, body: JSON.parse(init.body) });
-  return { ok: true, status: 200, json: async () => reply };
+  return { ok: true, status: 200, json: async () => reply, text: async () => JSON.stringify(reply) };
 };
 
 test('DeepSeek и Яндекс: запрос как у OpenAI, картинка — data:image/jpeg', async () => {
@@ -49,4 +49,16 @@ test('«Проверить»: понятная причина ошибки', asy
   assert.match(classify(401, 'invalid api key').why, /ключ не принят/);
   const ok = await testVision({ provider: 'deepseek', key: 'sk-1234567890' }, { fetchImpl: okFetch({ choices: [{ message: { content: '{"color":"red"}' } }], usage: { prompt_tokens: 80, completion_tokens: 6 } }, []) });
   assert.equal(ok.ok, true); assert.match(ok.text, /картинку видит/);
+});
+
+test('Яндекс: пустой ответ из-за «размышлений» — понятная ошибка; JSON только в размышлениях — берём оттуда', async () => {
+  const reply = (message, finish = 'stop') => async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message, finish_reason: finish }], usage: { prompt_tokens: 5000, completion_tokens: 6000 } }) });
+  const y = (f) => makeVision({ provider: 'yandex', key: 'AQVN1234567890', folder: 'b1gabcdefghij' }, { fetchImpl: f });
+  await assert.rejects((await y(reply({ content: '' }, 'length'))).ask([{ text: 'x' }]), /пустой ответ — модель исчерпала лимит/);
+  const r = await (await y(reply({ content: '', reasoning_content: 'tile 1 is ours... {"tiles":[{"i":1,"v":"copy"}]}' }))).ask([{ text: 'x' }]);
+  assert.deepEqual(parseJson(r.text), { tiles: [{ i: 1, v: 'copy' }] });
+  const seen = [];
+  await (await y(async (url, init) => { seen.push(JSON.parse(init.body)); return { ok: true, status: 200, text: async () => '{"choices":[{"message":{"content":"{}"}}]}' }; })).ask([{ text: 'x' }]);
+  assert.ok(seen[0].max_tokens >= 6000, 'лимит с запасом на размышления');
+  assert.match(JSON.stringify(seen[0].messages), /no_think/);
 });

@@ -309,81 +309,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       await repo.saveSeller(shop.slug, { name: shop.name, lastScan: mskDate(now), scanned: count, rescan: false });
     }
 
-    // Главный способ — поиск по фото. По одной группе своих товаров: обложка — каждый прогон,
-    // остальные фото — по очереди (photoExtraPerRun за прогон).
-    const photoJobs = settings.photoSearch ? photoPlan(groups, settings, now) : [];
-    setStage(4, 'Поиск похожих по фото', photoJobs.length);
-    let photoOk = true;
-    for (const [k, job] of photoJobs.entries()) {
-      if (!photoOk) break;
-      stage.done = k;
-      const label = `${job.group.rep}${job.group.skus.length > 1 ? ` (группа из ${job.group.skus.length})` : ''}, ${job.k ? `фото ${job.k + 1}` : 'обложка'}`;
-      await progress(`Поиск по фото: ${label}`);
-      try {
-        const mineBytes = await client.imageBytes(job.img.url);
-        const mineH = imageHashes(await client.imagePixels(mineBytes));
-        const mineJ = agent ? await client.thumbJpeg(mineBytes, 256) : null;
-        const verdicts = new Map(); // SKU → решение агента
-        let pageCopies = 0; let pageMaybe = 0;
-        // Каждая страница выдачи: свои SKU — мимо; плитку сверяем с искомым фото алгоритмом,
-        // а если есть ключ — агент смотрит все плитки страницы разом. Страница «похожая», если есть
-        // хоть одна копия/спорная — по ней решаем, листать ли дальше.
-        const onPage = async (items, n) => {
-          const theirs = items.filter((x) => !mine.has(x.sku) && x.images?.length);
-          let hit = false;
-          const algo = []; const thumbs = [];
-          for (const x of theirs) {
-            // Обложка плитки скачивается один раз: отпечаток для алгоритма и уменьшенная копия для агента.
-            let v = 'no'; let th = '';
-            try {
-              const b = await client.imageBytes(x.images[0]);
-              if (!hashCache.has(x.images[0])) hashCache.set(x.images[0], imageHashes(await client.imagePixels(b)));
-              v = compareImages(mineH, hashCache.get(x.images[0])).verdict;
-              if (agent) th = await client.thumbJpeg(b, 200);
-            } catch (e) { if (e instanceof BlockedError) throw e; }
-            algo.push(v); thumbs.push(th);
-            if (v !== 'no') hit = true;
-          }
-          if (agent && theirs.length) {
-            const ok = theirs.filter((_, k) => thumbs[k]);
-            const res = await agent(mineJ, thumbs.filter(Boolean));
-            if (res) {
-              hit = false;
-              ok.forEach((x, k) => { verdicts.set(x.sku, res[k]); if (res[k] !== 'no') hit = true; });
-              theirs.forEach((x, k) => { if (algo[k] === 'copy') hit = true; });
-            }
-          }
-          theirs.forEach((x, k) => { if (algo[k] === 'copy' || verdicts.get(x.sku) === 'copy') pageCopies++; else if (algo[k] === 'maybe' || verdicts.get(x.sku) === 'unsure') pageMaybe++; });
-          return hit;
-        };
-        const found = await client.photoSearch(mineBytes, job.img.url, settings.photoResultPages, { onPage, stopAfter: settings.photoStopEmpty });
-        if (!found) { photoOk = false; notes.push('Поиск по фото Ozon не сработал — подробности в журнале'); log('! Поиск по фото не сработал — подробности выше, остальные способы продолжаю'); break; }
-        found.forEach((x) => add(x, 'по фото', { rank: x.rank, photoK: job.k, agent: verdicts.get(x.sku) }));
-        log(`Поиск по фото (${label}): ${found.length} товаров, страниц ${found.at(-1)?.page || 0}; похоже на копию по плитке: ${pageCopies}, спорных: ${pageMaybe}${agent ? ' (решал ИИ-агент)' : ''}`);
-      } catch (e) {
-        if (e instanceof BlockedError) throw e;
-        photoOk = false; notes.push(`Поиск по фото: ${e.message}`); log(`! Поиск по фото: ${e.message}`);
-      }
-    }
-
-    for (const x of similarPool.values()) add(x, 'похожие');
-    if (settings.similarBlocks) log(`Рекомендации Ozon в своих карточках («Похожие», «Аналоги», лента): ${similarPool.size} товаров`);
-    setStage(4, 'Поиск по запросам', settings.searchByQueries ? settings.queries.length : 0);
-
-    const { top, deep, dayIndex } = pagesForDay(settings, now);
-    if (settings.searchByQueries) log(`Выдача: страницы ${top.join(', ')}${deep.length ? ` + глубокая порция ${deep[0]}–${deep.at(-1)} (день ${dayIndex + 1} из ${settings.cycleDays})` : ''}`);
-    for (const [k, q] of (settings.searchByQueries ? settings.queries : []).entries()) {
-      stage.done = k;
-      for (const n of [...top, ...deep]) {
-        await progress(`Запрос «${q}», страница ${n}`);
-        const j = await client.pageJson(`/search/?text=${encodeURIComponent(q)}&page=${n}`);
-        const found = j.notFound ? [] : extractProducts(j);
-        found.forEach((x) => add(x, `запрос «${q}»`));
-        if (found.length < 5) break; // выдача кончилась
-      }
-    }
-
-    // --- 4. Отсев и подробная проверка ---
+    // --- 4. Отсев и подробная проверка (определено заранее: находки поиска по фото проверяются сразу после каждого фото) ---
     const today = mskDate(now);
     const origTitles = origList.map((o) => baseTitle(o.title));
     let seenNew = {};
@@ -508,6 +434,86 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       const s = seen[c.sku];
       return !(s && s.v === SEEN_V && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
     };
+    // Главный способ — поиск по фото. По одной группе своих товаров: обложка — каждый прогон,
+    // остальные фото — по очереди (photoExtraPerRun за прогон).
+    const photoJobs = settings.photoSearch ? photoPlan(groups, settings, now) : [];
+    setStage(4, 'Поиск похожих по фото', photoJobs.length);
+    let photoOk = true;
+    for (const [k, job] of photoJobs.entries()) {
+      if (!photoOk) break;
+      stage.done = k;
+      const label = `${job.group.rep}${job.group.skus.length > 1 ? ` (группа из ${job.group.skus.length})` : ''}, ${job.k ? `фото ${job.k + 1}` : 'обложка'}`;
+      await progress(`Поиск по фото: ${label}`);
+      try {
+        const mineBytes = await client.imageBytes(job.img.url);
+        const mineH = imageHashes(await client.imagePixels(mineBytes));
+        const mineJ = agent ? await client.thumbJpeg(mineBytes, 256) : null;
+        const verdicts = new Map(); // SKU → решение агента
+        let pageCopies = 0; let pageMaybe = 0;
+        // Каждая страница выдачи: свои SKU — мимо; плитку сверяем с искомым фото алгоритмом,
+        // а если есть ключ — агент смотрит все плитки страницы разом. Страница «похожая», если есть
+        // хоть одна копия/спорная — по ней решаем, листать ли дальше.
+        const onPage = async (items, n) => {
+          const theirs = items.filter((x) => !mine.has(x.sku) && x.images?.length);
+          let hit = false;
+          const algo = []; const thumbs = [];
+          for (const x of theirs) {
+            // Обложка плитки скачивается один раз: отпечаток для алгоритма и уменьшенная копия для агента.
+            let v = 'no'; let th = '';
+            try {
+              const b = await client.imageBytes(x.images[0]);
+              if (!hashCache.has(x.images[0])) hashCache.set(x.images[0], imageHashes(await client.imagePixels(b)));
+              v = compareImages(mineH, hashCache.get(x.images[0])).verdict;
+              if (agent) th = await client.thumbJpeg(b, 200);
+            } catch (e) { if (e instanceof BlockedError) throw e; }
+            algo.push(v); thumbs.push(th);
+            if (v !== 'no') hit = true;
+          }
+          if (agent && theirs.length) {
+            const ok = theirs.filter((_, k) => thumbs[k]);
+            const res = await agent(mineJ, thumbs.filter(Boolean));
+            if (res) {
+              hit = false;
+              ok.forEach((x, k) => { verdicts.set(x.sku, res[k]); if (res[k] !== 'no') hit = true; });
+              const cnt = (v) => res.filter((x) => x === v).length;
+              log(`    стр. ${n}: плиток ${theirs.length}, ИИ — копий ${cnt('copy')}, не уверен ${cnt('unsure')}, нет ${cnt('no')}; алгоритм — копий ${algo.filter((x) => x === 'copy').length}, спорных ${algo.filter((x) => x === 'maybe').length}`);
+              theirs.forEach((x, k) => { if (algo[k] === 'copy') hit = true; });
+            }
+          }
+          if (!agent) log(`    стр. ${n}: плиток ${theirs.length}, алгоритм — копий ${algo.filter((x) => x === 'copy').length}, спорных ${algo.filter((x) => x === 'maybe').length}`);
+          theirs.forEach((x, k) => { if (algo[k] === 'copy' || verdicts.get(x.sku) === 'copy') pageCopies++; else if (algo[k] === 'maybe' || verdicts.get(x.sku) === 'unsure') pageMaybe++; });
+          return hit;
+        };
+        const found = await client.photoSearch(mineBytes, job.img.url, settings.photoResultPages, { onPage, stopAfter: settings.photoStopEmpty });
+        if (!found) { photoOk = false; notes.push('Поиск по фото Ozon не сработал — подробности в журнале'); log('! Поиск по фото не сработал — подробности выше, остальные способы продолжаю'); break; }
+        found.forEach((x) => add(x, 'по фото', { rank: x.rank, photoK: job.k, agent: verdicts.get(x.sku) }));
+        log(`Поиск по фото (${label}): ${found.length} товаров, страниц ${found.at(-1)?.page || 0}; похоже на копию по плитке: ${pageCopies}, спорных: ${pageMaybe}${agent ? ' (решал ИИ-агент)' : ''}`);
+        // Сразу проверяем находки этого фото (раньше — только после всех фото, и часами в списке был 0).
+        const now4 = [...new Set(found.map((x) => x.sku))].map((sku) => cands.get(sku)).filter((c) => c && !done.has(c.sku) && notSeen(c)).sort((a, b) => a.rank - b.rank);
+        if (now4.length) { await runList(now4, `Проверка находок по фото (${label})`); setStage(4, 'Поиск похожих по фото', photoJobs.length); stage.done = k; }
+      } catch (e) {
+        if (e instanceof BlockedError) throw e;
+        photoOk = false; notes.push(`Поиск по фото: ${e.message}`); log(`! Поиск по фото: ${e.message}`);
+      }
+    }
+
+    for (const x of similarPool.values()) add(x, 'похожие');
+    if (settings.similarBlocks) log(`Рекомендации Ozon в своих карточках («Похожие», «Аналоги», лента): ${similarPool.size} товаров`);
+    setStage(4, 'Поиск по запросам', settings.searchByQueries ? settings.queries.length : 0);
+
+    const { top, deep, dayIndex } = pagesForDay(settings, now);
+    if (settings.searchByQueries) log(`Выдача: страницы ${top.join(', ')}${deep.length ? ` + глубокая порция ${deep[0]}–${deep.at(-1)} (день ${dayIndex + 1} из ${settings.cycleDays})` : ''}`);
+    for (const [k, q] of (settings.searchByQueries ? settings.queries : []).entries()) {
+      stage.done = k;
+      for (const n of [...top, ...deep]) {
+        await progress(`Запрос «${q}», страница ${n}`);
+        const j = await client.pageJson(`/search/?text=${encodeURIComponent(q)}&page=${n}`);
+        const found = j.notFound ? [] : extractProducts(j);
+        found.forEach((x) => add(x, `запрос «${q}»`));
+        if (found.length < 5) break; // выдача кончилась
+      }
+    }
+
     // Сначала самые многообещающие: из поиска по фото (по месту в выдаче), потом магазины, потом остальное.
     const order = (c) => (c.sources.has('по фото') ? c.rank : 500) + ([...c.sources].some((x) => x.startsWith('магазин')) ? 0 : 100);
     const todo = [...cands.values()].filter(notSeen).sort((a, b) => order(a) - order(b));
