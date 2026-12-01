@@ -80,6 +80,8 @@ function render() {
   // Как часто робот угадывает — по вашим отметкам «Копия / Не копия» (на них он и учится).
   const q = (state.quality || []).filter((m) => m.yes + m.no > 0);
   if (q.length) info += `<p class="hint">По вашим отметкам: ${q.map((m) => `«${esc(m.how)}» — копий ${m.yes}, не копий ${m.no}${m.open ? `, ждут ${m.open}` : ''}`).join('; ')}. Робот запоминает ваши решения: такое же фото, отмеченное «не копия», больше не предлагает, а фото подтверждённой копии узнаёт у других SKU.</p>`;
+  // Ключ ИИ не введён — заметная подсказка, где его вставить.
+  if (state.aiKey && !state.aiKey.set && state.settings?.aiJudge) info = `<p class="err">ИИ-агент включён, но ключ ИИ не введён. Вставьте его внизу страницы: «Настройки робота» → поле «Ключ ИИ (Claude API)» → «Сохранить ключ» → «Проверить ключ». <a href="#ai-key-row" onclick="document.querySelector('#ai-key-row').closest('details').open=true">Открыть</a></p>${info}`;
   // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
   if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
   else if (last && last.where === 'компьютер' && last.version !== state.version) info = `<p class="err">Последний прогон сделала старая версия робота на компьютере${last.version ? ` (${esc(last.version)})` : ''}. Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
