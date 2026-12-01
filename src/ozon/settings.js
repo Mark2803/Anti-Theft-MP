@@ -20,7 +20,8 @@ export const DEFAULT_SETTINGS = {
   photoSearch: true,    // искать через «поиск по фото» Ozon — главный способ
   photoPerSku: 6,       // сколько фото каждой группы своих товаров участвуют в поиске по фото (обложка + слайды)
   photoExtraPerRun: 6,  // обложка каждой группы ищется в каждый прогон; остальных фото — столько за прогон, по кругу
-  photoResultPages: 6,  // сколько страниц выдачи поиска по фото смотреть (по ~8 товаров; дальше идёт чужое)
+  photoResultPages: 40, // до скольких страниц выдачи поиска по фото листать (по 12 товаров; у Марка копии до 33-й страницы)
+  photoStopEmpty: 6,    // листать дальше не нужно после стольких страниц подряд без похожих плиток
   photoDeepTop: 3,      // первые N товаров выдачи по 2-му, 3-му… фото открывать целиком, даже если обложка другая
   groups: [],           // ручные группы своих товаров (строка — SKU через пробел); остальные робот группирует сам
   searchByQueries: false, // дополнительно искать по поисковым запросам (названиям) — по решению Марка 30.11.2026 выключено
@@ -31,8 +32,9 @@ export const DEFAULT_SETTINGS = {
   shopSearchPages: 5,   // страниц выдачи на каждое слово внутри магазина
   knownSkus: [],        // «Известные нарушители» — SKU копий, найденные Марком сам: мерка полноты и затравка магазинов
   autoShopScan: true,   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
-  aiJudge: false,       // спорные пары фото показывать дешёвой модели Claude Haiku (нужен ключ ANTHROPIC_API_KEY)
+  aiJudge: true,        // ИИ-агент (Claude Haiku): смотрит плитки выдачи по фото и спорные пары; работает, только если введён «Ключ ИИ»
   aiMaxPerRun: 40,      // не больше стольких обращений к ИИ за прогон
+  recParts: 4,          // сколько частей рекомендаций в каждой своей карточке смотреть (1–6)
   similarBlocks: true,  // смотреть «Похожие товары» на своих карточках
   minPhoto: 60,         // без ИИ: спорную пару фото (не «уверенная копия») считать находкой, если совпадение не ниже (новая шкала 30.11.2026)
   minText: 40,          // с какого совпадения описания (%) считать кандидатом
@@ -50,7 +52,7 @@ const list = (v, max, re) => [...new Set((Array.isArray(v) ? v : String(v || '')
 
 // Проверка и приведение настроек из интерфейса.
 // Версия настроек. v2 (30.11.2026): только поиск по фото — запросы выключаются; новая шкала совпадения фото — порог 60.
-export const SETTINGS_VERSION = 5;
+export const SETTINGS_VERSION = 6;
 
 export function normalizeSettings(input = {}) {
   const d = DEFAULT_SETTINGS;
@@ -66,6 +68,9 @@ export function normalizeSettings(input = {}) {
   if ((Number(input.v) || 1) < 3 && Object.keys(input).length && (Number(input.maxPagesPerRun) || 0) <= 400) {
     input = { ...input, maxPagesPerRun: d.maxPagesPerRun };
   }
+  // v6 (01.12.2026): глубокая выдача по фото (12 товаров на страницу, до 40 страниц) и ИИ-агент по просьбе Марка
+  // (включается только при введённом ключе).
+  if ((Number(input.v) || 1) < 6 && Object.keys(input).length) input = { ...input, aiJudge: true, photoResultPages: Math.max(Number(input.photoResultPages) || 0, d.photoResultPages) };
   const s = {
     v: SETTINGS_VERSION,
     mySkus: list(input.mySkus ?? d.mySkus, 200, /^\d{5,12}$/),
@@ -77,7 +82,8 @@ export function normalizeSettings(input = {}) {
     photoSearch: input.photoSearch === undefined ? d.photoSearch : Boolean(input.photoSearch),
     photoPerSku: clampInt(input.photoPerSku, 1, 10, d.photoPerSku),
     photoExtraPerRun: clampInt(input.photoExtraPerRun, 0, 40, d.photoExtraPerRun),
-    photoResultPages: clampInt(input.photoResultPages, 1, 12, d.photoResultPages),
+    photoResultPages: clampInt(input.photoResultPages, 1, 60, d.photoResultPages),
+    photoStopEmpty: clampInt(input.photoStopEmpty, 2, 60, d.photoStopEmpty),
     photoDeepTop: clampInt(input.photoDeepTop, 0, 10, d.photoDeepTop),
     groups: list(Array.isArray(input.groups) ? input.groups : String(input.groups ?? '').split('\n'), 50).map((g) => g.replace(/[^\d]+/g, ' ').trim()).filter((g) => g.split(' ').length > 1),
     searchByQueries: input.searchByQueries === undefined ? d.searchByQueries : Boolean(input.searchByQueries),
@@ -88,6 +94,7 @@ export function normalizeSettings(input = {}) {
     autoShopScan: input.autoShopScan === undefined ? d.autoShopScan : Boolean(input.autoShopScan),
     aiJudge: input.aiJudge === undefined ? d.aiJudge : Boolean(input.aiJudge),
     aiMaxPerRun: clampInt(input.aiMaxPerRun, 0, 300, d.aiMaxPerRun),
+    recParts: clampInt(input.recParts, 0, 6, d.recParts),
     similarBlocks: input.similarBlocks === undefined ? d.similarBlocks : Boolean(input.similarBlocks),
     minPhoto: clampInt(input.minPhoto, 30, 100, d.minPhoto),
     minText: clampInt(input.minText, 10, 100, d.minText),

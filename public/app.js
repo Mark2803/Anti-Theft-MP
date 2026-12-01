@@ -44,6 +44,7 @@ async function login() {
 // --- Данные ---
 async function load() {
   state = await api('ozon/state');
+  showAiKey(state.aiKey);
   render();
 }
 
@@ -288,7 +289,7 @@ async function bulk(action, skus) {
   } catch (err) { toast(err.message); }
 }
 
-const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun'];
+const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoStopEmpty', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun'];
 function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;
@@ -299,7 +300,7 @@ function renderSettings() {
   f.elements.similarBlocks.checked = s.similarBlocks;
   f.elements.photoSearch.checked = s.photoSearch;
   const pl = state.plan;
-  const photo = s.photoSearch ? `по одной карточке из каждой группы своих товаров: обложка — каждый прогон, ещё ${s.photoExtraPerRun} фото (из первых ${s.photoPerSku}) — по очереди, ${s.photoResultPages} стр. выдачи` : 'выключен';
+  const photo = s.photoSearch ? `по одной карточке из каждой группы своих товаров: обложка — каждый прогон, ещё ${s.photoExtraPerRun} фото (из первых ${s.photoPerSku}) — по очереди, до ${s.photoResultPages} стр. выдачи (стоп после ${s.photoStopEmpty} стр. подряд без похожих)` : 'выключен';
   const queries = s.searchByQueries
     ? `По запросам робот смотрит страницы ${pl.top.join(', ')}${pl.deep.length ? ` и глубокую порцию ${pl.deep[0]}–${pl.deep.at(-1)} (день ${pl.dayIndex + 1} из ${s.cycleDays})` : ''} по каждому из ${s.queries.length} запросов.`
     : 'Поиск по запросам выключен.';
@@ -468,7 +469,6 @@ async function pcRefresh() {
   $('#pc-run').disabled = s.running;
   $('#pc-stop').hidden = !s.running;
   if (!s.hasToken) $('#pc-msg').textContent = 'Не задан ключ робота — переустановите приложение.';
-  $('#pc-ai-key').placeholder = s.hasAiKey ? 'ключ сохранён (вставьте новый, чтобы заменить)' : 'sk-ant-…';
   if (pcFirst) { $('#pc-sch-on').checked = s.schedule.enabled; $('#pc-sch-time').value = s.schedule.time; pcFirst = false; }
   const t = s.task || {};
   $('#pc-sch-info').textContent = t.error ? `Расписание недоступно: ${t.error}` : !t.exists ? 'Расписание выключено.' : `Расписание включено. Следующий запуск: ${t.next || '—'}${t.last ? ` · прошлый: ${t.last}` : ''}`;
@@ -480,9 +480,6 @@ if (PC) {
   $('#pc-run').addEventListener('click', async () => { await api('pc/run', { method: 'POST', body: '{}' }); toast('Робот запущен — откроется окно Chrome.'); setTimeout(() => pcRefresh().catch(() => {}), 1500); });
   $('#pc-stop').addEventListener('click', async () => { if (confirm('Остановить прогон? Уже найденное сохранится.')) { await api('pc/stop', { method: 'POST', body: '{}' }); setTimeout(() => pcRefresh().catch(() => {}), 2000); } });
   $('#pc-check').addEventListener('click', async () => { $('#pc-msg').textContent = 'Проверяю…'; const r = await api('pc/check', { method: 'POST', body: '{}' }); $('#pc-msg').textContent = r.text; });
-  $('#pc-ai-save').addEventListener('click', async () => {
-    try { await api('pc/ai-key', { method: 'POST', body: JSON.stringify({ key: $('#pc-ai-key').value.trim() }) }); $('#pc-ai-key').value = ''; toast('Ключ ИИ сохранён'); await pcRefresh(); } catch (e) { $('#pc-ai-info').textContent = e.message; }
-  });
   $('#pc-sch-save').addEventListener('click', async () => {
     try { await api('pc/schedule', { method: 'POST', body: JSON.stringify({ enabled: $('#pc-sch-on').checked, time: $('#pc-sch-time').value }) }); toast('Расписание сохранено'); await pcRefresh(); } catch (e) { $('#pc-sch-info').textContent = e.message; }
   });
@@ -535,3 +532,22 @@ if (await login()) {
     setInterval(() => tick().catch(() => {}), 5000);
   } else setInterval(() => { if (state?.run?.running) load().catch(() => {}); }, 20_000);
 }
+
+// --- Ключ ИИ (Claude API): отдельное поле, меняется в любой момент ---
+function showAiKey(k) {
+  if (!k) return;
+  $('#ai-key').placeholder = k.set ? `сохранён: …${k.tail} (вставьте новый, чтобы заменить)` : 'sk-ant-…';
+  $('#ai-key-del').hidden = !k.set;
+}
+async function aiKeyCall(key, okText) {
+  try {
+    const r = await api('ozon/ai-key', { method: 'POST', body: JSON.stringify({ key }) });
+    $('#ai-key').value = ''; showAiKey(r); toast(okText);
+  } catch (e) { $('#ai-key-info').textContent = e.message; }
+}
+$('#ai-key-save').addEventListener('click', () => { const k = $('#ai-key').value.trim(); if (k) aiKeyCall(k, 'Ключ ИИ сохранён — работает со следующего прогона'); });
+$('#ai-key-del').addEventListener('click', () => { if (confirm('Удалить ключ ИИ? Робот будет работать без ИИ.')) aiKeyCall('', 'Ключ ИИ удалён'); });
+$('#ai-key-test').addEventListener('click', async () => {
+  $('#ai-key-info').textContent = 'Проверяю…';
+  try { const r = await api('ozon/ai-key/test', { method: 'POST', body: JSON.stringify({ key: $('#ai-key').value.trim() }) }); $('#ai-key-info').textContent = (r.ok ? '✓ ' : '✗ ') + r.text; } catch (e) { $('#ai-key-info').textContent = e.message; }
+});

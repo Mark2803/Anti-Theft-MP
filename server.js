@@ -18,6 +18,7 @@ import { localRepo } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
+import { testAiKey, AI_MODEL } from './src/common/ai-judge.js';
 import { normalizeSettings, DEFAULT_SETTINGS, pagesForDay } from './src/ozon/settings.js';
 
 const cfg = {
@@ -135,7 +136,9 @@ async function ozonState() {
   suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
   for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
   const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
-  return { today: mskDate(), version: APP_VERSION, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  const k = (await readJson(FILES.aiKey, {})).key || '';
+  const aiKey = { set: Boolean(k), tail: k ? k.slice(-4) : '', at: (await readJson(FILES.aiKey, {})).at || '', model: AI_MODEL };
+  return { today: mskDate(), version: APP_VERSION, aiKey, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
@@ -252,6 +255,19 @@ const server = http.createServer(async (req, res) => {
         let found = false;
         await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // Ключ ИИ (Claude API): Марк вставляет/меняет его в настройках в любой момент; пустой — удалить.
+      // Хранится в data/ozon/ai-key.json (права 600), наружу — только последние 4 знака. Берётся следующим прогоном.
+      if (p === '/api/ozon/ai-key' && req.method === 'POST') {
+        const key = String((await readBody(req)).key || '').trim();
+        if (key && !/^sk-ant-[\w-]{20,}$/.test(key)) return fail(res, 400, 'BAD', 'Ключ Claude API начинается с sk-ant-');
+        writeFileSync(FILES.aiKey, JSON.stringify(key ? { key, at: new Date().toISOString() } : {}), { mode: 0o600 });
+        return send(res, 200, { ok: true, set: Boolean(key), tail: key.slice(-4) });
+      }
+      if (p === '/api/ozon/ai-key/test' && req.method === 'POST') {
+        const typed = String((await readBody(req)).key || '').trim();
+        return send(res, 200, await testAiKey(typed || (await readJson(FILES.aiKey, {})).key || ''));
       }
 
       // Очистить историю прогонов и журнал (находки и магазины не трогаем).

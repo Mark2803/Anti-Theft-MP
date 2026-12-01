@@ -18,6 +18,8 @@ export function localRepo() {
         suspects: await readJson(FILES.suspects, {}),
         seen: await readJson(FILES.seen, {}),
         sellers: await readJson(FILES.sellers, {}),
+        // Ключ ИИ из настроек «Антивора» — робот на компьютере получает его вместе с данными (вход по ключу робота).
+        aiKey: (await readJson(FILES.aiKey, {})).key || '',
       };
     },
     async saveOriginals(originals) { await update(FILES.originals, {}, (cur) => ({ ...cur, ...originals })); },

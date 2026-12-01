@@ -289,6 +289,23 @@ export class OzonClient {
     return { pages, path: hit.path };
   }
 
+  // Рекомендации Ozon в карточке своего товара (идея Марка 01.12.2026): «Похожие», «Аналоги»,
+  // лента внизу страницы. Ozon подгружает их отдельными частями страницы (layout_container), а не
+  // через nextPage — поэтому раньше «Похожие» почти ничего не давали. Ответ: [{ sku, title, images, path }].
+  // Фото отсюда — только кандидаты для сверки, в отпечатки своей карточки они не попадают.
+  async recommendations(sku, parts = 4) {
+    const plan = [['pdpPage2column', 2], ['pdp-web-second-analogs-shelf', 3], ['BottomShelfs', 3], ['BottomShelfs', 4], ['BottomShelfs', 5], ['BottomShelfs', 6]].slice(0, parts);
+    const out = new Map();
+    for (const [c, i] of plan) {
+      const j = await this.pageJson(`/product/${sku}/?layout_container=${c}&layout_page_index=${i}`);
+      if (j.notFound) continue;
+      let fresh = 0;
+      for (const x of extractProducts(j)) if (x.sku !== String(sku) && !out.has(x.sku)) { out.set(x.sku, x); fresh++; }
+      if (c === 'BottomShelfs' && !fresh) break; // лента кончилась
+    }
+    return [...out.values()];
+  }
+
   // Скачать картинку (с CDN Ozon) — не быстрее ~3 штук в секунду.
   async imageBytes(url) {
     await sleep(rnd(250, 450));
@@ -357,13 +374,15 @@ export class OzonClient {
   // и вставляет в поле адрес фото своей карточки; запасной путь — «загрузите фото» (выбор файла).
   // Ответ: [{ sku, title, images, path }] или null, если не получилось (тогда в журнал — что
   // робот видел, и снимок экрана).
-  async photoSearch(bytes, imageUrl = '', resultPages = 1) {
+  // opts.onPage(items, n) — вызывается на каждой странице выдачи, отвечает true, если на странице
+  // есть что-то похожее; opts.stopAfter — после стольких страниц подряд без похожего листать хватит.
+  async photoSearch(bytes, imageUrl = '', resultPages = 1, opts = {}) {
     // Главный путь (01.12.2026): тот же запрос, что делает сам сайт, без нажатий в окне —
     // фото отправляется в /api/composer-api.bx/_action/searchByImageUpload (поле file), Ozon отвечает
     // imageId, выдача — /search/?image_id=ID (по ~8 товаров на страницу, листаем, пока есть новые).
     // Проверено в браузере: по обложке «Смола шу пуэра» первые 4 страницы — почти одни копии.
     try {
-      const viaApi = await this.photoSearchApi(bytes, resultPages);
+      const viaApi = await this.photoSearchApi(bytes, resultPages, opts);
       if (viaApi) return viaApi;
     } catch (e) { if (e instanceof BlockedError) throw e; this.log(`  поиск по фото через запрос не сработал (${e.message}) — пробую через окошко`); }
     return this.photoSearchUi(bytes, imageUrl, resultPages);
@@ -386,15 +405,25 @@ export class OzonClient {
     let id = '';
     try { id = JSON.parse(r.text).imageId || ''; } catch { /* не JSON */ }
     if (!id) { this.log(`  поиск по фото: Ozon не принял фото (${r.status}: ${String(r.text).slice(0, 120)})`); return null; }
+    // Выдача «как на сайте» (01.12.2026): /search-by-image?image_id=… — по 12 товаров на страницу и
+    // глубокая лента (у Марка по обложке 40 страниц, копии встречаются до 33-й). Старый адрес
+    // /search/?image_id=… даёт по 8 — запасной.
     const products = [];
     const seen = new Set();
+    let base = `/search-by-image?image_id=${id}`;
+    let dull = 0;
     for (let n = 1; n <= resultPages; n++) {
-      const j = await this.pageJson(`/search/?image_id=${id}${n > 1 ? `&page=${n}` : ''}`);
+      let j = await this.pageJson(`${base}${n > 1 ? `&page=${n}` : ''}`);
+      if (n === 1 && (j.notFound || !extractProducts(j).length)) { base = `/search/?image_id=${id}`; j = await this.pageJson(base); }
       const more = j.notFound ? [] : extractProducts(j).filter((x) => !seen.has(x.sku));
-      more.forEach((x) => { seen.add(x.sku); products.push(x); });
+      more.forEach((x) => { seen.add(x.sku); x.rank = products.length + 1; x.page = n; products.push(x); });
       if (!more.length) break;
+      if (opts.onPage) {
+        const hit = await opts.onPage(more, n);
+        dull = hit ? 0 : dull + 1;
+        if (opts.stopAfter && dull >= opts.stopAfter) { this.log(`  поиск по фото: ${dull} страниц подряд без похожих — дальше не листаю (страница ${n})`); break; }
+      }
     }
-    products.forEach((x, i) => { x.rank = i + 1; });
     this.log(`  поиск по фото: товаров ${products.length}`);
     return products;
   }

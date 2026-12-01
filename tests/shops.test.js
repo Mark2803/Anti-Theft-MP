@@ -209,3 +209,41 @@ test('прогон: мусорная спорная находка убирае�
   assert.match(data.suspects['2000002'].source, /ваш список/);
   assert.ok(run.notes.some((n) => /Известные нарушители \(2\): робот сам нашёл 0, добавлено из списка 2/.test(n)), run.notes.join(' | '));
 });
+
+// Связка «робот + ИИ» (Марк, 01.12.2026): робот листает выдачу поиска по фото, ИИ-агент по плиткам
+// говорит «копия / не уверен / не копия», робот открывает копии и заносит SKU и магазин; свои SKU — никогда.
+test('прогон с ИИ-агентом: копию с чужой обложкой находит агент, мусор не открывается, свои SKU не попадают', async () => {
+  const data = {
+    settings: { mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: true, photoPerSku: 1, photoExtraPerRun: 0, similarBlocks: false, aiJudge: true, shopQueries: [] },
+    originals: {}, suspects: {}, seen: {}, sellers: {}, aiKey: 'sk-ant-test-0000000000000000000000',
+  };
+  let run;
+  const repo = { ...memoryRepo(data), async addRun(r) { run = r; } };
+  const w = fakeWorld();
+  const feed = [
+    { sku: '1000001', title: 'Смола шу пуэра Чайный Мастер', images: [IMG('ours')], path: '/product/tovar-1000001/' },
+    { sku: '2000001', title: 'Смола шу пуэра, 50 г', images: [IMG('ours-logo')], path: '/product/tovar-2000001/' },
+    { sku: '2000002', title: 'Бодрящий напиток', images: [IMG('other')], path: '/product/tovar-2000002/' },
+    { sku: '3000001', title: 'Кастрюля', images: [IMG('pot')], path: '/product/tovar-3000001/' },
+  ];
+  w.client.photoSearch = async (bytes, url, pages, opts) => { const items = feed.map((x, i) => ({ ...x, rank: i + 1, page: 1 })); await opts.onPage(items, 1); return items; };
+  const seenTiles = []; let gotKey = '';
+  const makeAgent = async ({ apiKey }) => {
+    gotKey = apiKey;
+    const agent = async (mine, thumbs) => { seenTiles.push(...thumbs); return thumbs.map((t) => (t === IMG('other') ? 'copy' : 'no')); };
+    agent.stats = () => ({ calls: 1, inTok: 1000, outTok: 50, usd: 0.000125 });
+    return agent;
+  };
+  const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
+  const r = await main({ repo, makeClient: () => w.client, makeAgent, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  assert.ok(!r.error, r.error);
+  assert.equal(gotKey, data.aiKey, 'ключ из поля «Ключ ИИ» в настройках');
+  assert.ok(!seenTiles.includes(IMG('ours')), 'свою карточку агенту не показываем');
+  assert.ok(!data.suspects['1000001'], 'свой SKU в базу не попал');
+  // Обложка 2000002 чужая (алгоритм по плитке молчит) — открыл её робот по слову агента, а наше фото нашлось 2-м слайдом.
+  assert.ok(w.opened.includes('2000002') && data.suspects['2000002'], 'копию с чужой обложкой открыли по слову агента');
+  assert.equal(data.suspects['2000002'].seller, 'Вор');
+  assert.ok(data.suspects['2000001'], 'уверенная копия по алгоритму тоже в базе');
+  assert.ok(!w.opened.includes('3000001'), 'кастрюлю («не копия» по агенту) не открывали');
+  assert.ok(run.notes.some((n) => /ИИ-агент/.test(n) && /\$/.test(n)), 'в итогах — цена прогона');
+});
