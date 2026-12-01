@@ -388,7 +388,7 @@ export class OzonClient {
     return this.photoSearchUi(bytes, imageUrl, resultPages);
   }
 
-  async photoSearchApi(bytes, resultPages) {
+  async photoSearchApi(bytes, resultPages, opts = {}) {
     await this.pace();
     this.pages++;
     const b64 = Buffer.from(await this.toJpeg(bytes).catch(() => Buffer.from(bytes))).toString('base64');
