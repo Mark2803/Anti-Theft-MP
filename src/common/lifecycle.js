@@ -30,6 +30,7 @@ export function newSuspect({ sku, now = new Date(), source, match, product, orig
     textPercent: match.text ?? 0,
     pair: match.pair || null,
     how: match.how || '',
+    ...(match.features ? { features: match.features } : {}),
     source,
     status: 'new',
     foundAt: day,

@@ -15,7 +15,8 @@ import { imageHashes, bestImageMatch, textSimilarity, titleSimilarity } from '..
 import { newSuspect, needsRecheck, sellersSummary, sellerSlug } from '../common/lifecycle.js';
 import { groupOriginals, parseGroups, photoPlan, baseTitle } from '../common/groups.js';
 import { makeAiJudge, AI_MODEL } from '../common/ai-judge.js';
-import { examples, learnedVerdict } from '../common/learn.js';
+import { examples, learnedVerdict, learnModel, applyModel } from '../common/learn.js';
+import { compareImages } from '../common/similarity.js';
 import { extractProducts, extractProduct, sellerIdFrom } from './parse.js';
 import { normalizeSettings, pagesForDay, isMySeller } from './settings.js';
 import { OzonClient, BlockedError } from './client.js';
@@ -153,7 +154,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         const verdict = m?.verdict || 'no';
         const text = product.description ? textSimilarity(o.description, product.description) : 0;
         const key = RANK[verdict] * 1000 + Math.max(photo, text);
-        if (!best || key > best.key) best = { original: o, photo, text, verdict, key, pair: m ? { mine: m.mine, theirs: m.theirs } : null };
+        if (!best || key > best.key) best = { original: o, photo, text, verdict, key, m, pair: m ? { mine: m.mine, theirs: m.theirs } : null };
       }
       return best;
     };
@@ -326,6 +327,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const newShops = new Map();
     // магазины находок этого прогона → проверить целиком в этом же прогоне (newShops, строка выше)
     const learnedEx = examples(suspects); // отметки Марка «копия / не копия» — робот на них учится
+    const model = learnModel(suspects);   // выученные пороги и веса признаков пары (только по самой паре фото)
+    if (model.marks) log(`Обучение: отметок по спорным ${model.marks}${model.floor !== null ? `, нижний порог ${model.floor} %` : ''}${model.ceiling !== null ? `, верхний ${model.ceiling} %` : ''}${model.weights ? `, формула угадывает ${model.accuracy} %` : ''}`);
 
     // Одна карточка-кандидат: быстрый отсев по фото из выдачи, при подозрении — карточка целиком.
     const checkCandidate = async (c) => {
@@ -366,6 +369,10 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         log(`  ${c.sku}: такое же фото вы отметили «не копия» (SKU ${learned.sku}) — пропускаю`);
         stats.learnedSkip++; markSeen(c); return null;
       }
+      // Признаки пары — для обучения на отметках Марка (хранятся в находке).
+      const theirsH = hashed.map((x) => x.h);
+      const nMatch = theirsH.filter((h) => v.original.images.some((i) => i.h && compareImages(i.h, h).verdict !== 'no')).length;
+      const features = { corr: v.m?.corr ?? null, color: v.m?.color ?? null, p: v.m?.p ?? null, nMatch, title: titleSimilarity(baseTitle(v.original.title), baseTitle(p.title)), text: v.text };
       let how = '';
       if (learned?.kind === 'copy') { how = `то же фото, что у подтверждённой копии ${learned.sku}`; stats.learnedCopy++; } else
       if (v.verdict === 'copy') how = 'фото совпадает уверенно';
@@ -378,13 +385,20 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         } else {
           // Решение Марка 01.12.2026: без ИИ ВСЕ спорные находки — к нему на «Проверку глазами»
           // (бесплатно). Раньше спорные ниже minPhoto отбрасывались — терялись переделанные слайды.
-          how = fromShop ? 'спорное фото (магазин с копиями) — проверьте глазами' : 'спорное фото — проверьте глазами';
+          // Выученное по его отметкам (только по самой паре фото) может убрать явно «не копию»
+          // или пометить «скорее копия».
+          const m = applyModel(model, { photoPercent: v.photo, features, pair: v.pair });
+          if (m?.skip && v.text < settings.minText) {
+            log(`  ${c.sku}: спорное фото ${v.photo} % — ${m.skip}, пропускаю`);
+            stats.learnedSkip++; markSeen(c); return null;
+          }
+          how = m?.boost ? `спорное фото — ${m.boost} — проверьте глазами` : 'спорное фото — проверьте глазами';
         }
       }
       if (!how && v.text >= settings.minText) how = 'совпадает описание';
       if (!how && v.verdict === 'maybe') stats.maybeSkipped = (stats.maybeSkipped || 0) + 1;
       if (!how) { markSeen(c); return null; }
-      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair ? { ...v.pair, th: theirH } : null, how }, product: p, original: v.original });
+      const s = newSuspect({ sku: c.sku, now, source: [...c.sources].join(', '), match: { photo: v.photo, text: v.text, pair: v.pair ? { ...v.pair, th: theirH } : null, how, features }, product: p, original: v.original });
       await repo.addSuspect(s);
       stats.found++;
       log(`★ Найдена копия ${c.sku} (оригинал ${v.original.sku}): фото ${v.photo} %, текст ${v.text} %, ${how}, продавец «${p.seller}»`);

@@ -82,6 +82,7 @@ function render() {
   // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
   if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
   else if (last && last.where === 'компьютер' && last.version !== state.version) info = `<p class="err">Последний прогон сделала старая версия робота на компьютере${last.version ? ` (${esc(last.version)})` : ''}. Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
+  if (state.learning?.length) info += `<details class="learned"><summary>Чему робот научился по вашим отметкам</summary><ul>${state.learning.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
   $('#run-info').innerHTML = info;
   $('#run-now').disabled = !!r.running;
   $('#run-now').hidden = state.runMode === 'pc';

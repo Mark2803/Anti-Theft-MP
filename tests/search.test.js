@@ -212,3 +212,24 @@ test('робот учится на отметках Марка: «не копи�
   const st = decisionStats(suspects);
   assert.deepEqual(st.find((x) => x.how === 'фото совпадает уверенно'), { how: 'фото совпадает уверенно', yes: 1, no: 0, open: 1 });
 });
+
+test('самообучение на спорных: пороги и веса только по самой паре фото, магазин не влияет', async () => {
+  const { learnModel, applyModel, modelSummary } = await import('../src/common/learn.js');
+  const mk = (sku, pct, status, f, seller = 'https://www.ozon.ru/seller/big-shop-1/') => ({ sku, photoPercent: pct, status, state: 'active', how: 'спорное фото — проверьте глазами', sellerUrl: seller, pair: { mine: `m${sku % 3}` }, features: f });
+  // Копии: много похожих фото и похожее название; «не копии»: одно похожее фото, название другое.
+  const S = {};
+  [[1, 70], [2, 72], [3, 75], [4, 68]].forEach(([k, p]) => { S[k] = mk(k, p, 'confirmed', { corr: 0.5 + p / 200, color: 20, p: 14, nMatch: 4, title: 80, text: 10 }); });
+  [[5, 45], [6, 48], [7, 50], [8, 46], [9, 52]].forEach(([k, p]) => { S[k] = mk(k, p, 'dismissed', { corr: 0.5 + p / 200, color: 35, p: 20, nMatch: 1, title: 10, text: 0 }); });
+  const model = learnModel(S);
+  assert.equal(model.marks, 9);
+  assert.equal(model.floor, 52, 'спорные до 52 % всегда «не копия»');
+  assert.equal(model.ceiling, 68);
+  assert.ok(model.weights && model.accuracy >= 80);
+  assert.ok(applyModel(model, { photoPercent: 47, features: { corr: 0.73, color: 35, p: 20, nMatch: 1, title: 5, text: 0 } }).skip);
+  assert.ok(applyModel(model, { photoPercent: 60, features: { corr: 0.8, color: 20, p: 14, nMatch: 5, title: 85, text: 10 } }).boost);
+  // Магазин не влияет: «не копии» того же большого магазина не мешают узнать копию оттуда.
+  assert.ok(!JSON.stringify(model).includes('big-shop'));
+  assert.ok(modelSummary(model).some((t) => /Нижний порог: спорные до 52/.test(t)));
+  // Мало отметок — ничего не решаем.
+  assert.equal(applyModel(learnModel({ 1: S[1], 5: S[5] }), { photoPercent: 40 }), null);
+});
