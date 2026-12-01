@@ -174,6 +174,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
 
     // Проверочный режим: нейросеть SSCD против нынешней сверки на выдачах по ссылкам Марка.
     // Находки не меняет — только цифры в журнал, заметку прогона и таблицу рядом с журналом.
+    if (settings.sscdCheck && !settings.checkLinks.length) { log('! Проверка нейросети включена, но ссылок нет — вставьте их в «Ссылки для проверки» и сохраните настройки'); notes.push('Проверка нейросети: нет ссылок'); }
+    else if (!settings.sscdCheck) log(`Проверка нейросети выключена${settings.checkLinks.length ? ` (ссылок ${settings.checkLinks.length}, галочка не стоит)` : ''}`);
     if (settings.sscdCheck && settings.checkLinks.length) {
       setStage(1, 'Проверка нейросети', settings.checkLinks.length);
       log(`Проверка нейросети: ссылок ${settings.checkLinks.length}, до ${settings.photoResultPages} стр. каждая`);

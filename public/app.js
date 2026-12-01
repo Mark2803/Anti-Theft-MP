@@ -487,7 +487,7 @@ async function pcRefresh() {
   return s;
 }
 if (PC) {
-  $('#pc-run').addEventListener('click', async () => { await api('pc/run', { method: 'POST', body: '{}' }); toast('Робот запущен — откроется окно Chrome.'); setTimeout(() => pcRefresh().catch(() => {}), 1500); });
+  $('#pc-run').addEventListener('click', async () => { const r = await api('pc/run', { method: 'POST', body: '{}' }); toast(r.ok ? 'Робот запущен — откроется окно Chrome.' : 'Прогон уже идёт — новый не запущен. Новые настройки он не увидит: нажмите «Остановить» и запустите заново.'); setTimeout(() => pcRefresh().catch(() => {}), 1500); });
   $('#pc-stop').addEventListener('click', async () => { if (confirm('Остановить прогон? Уже найденное сохранится.')) { await api('pc/stop', { method: 'POST', body: '{}' }); setTimeout(() => pcRefresh().catch(() => {}), 2000); } });
   $('#pc-check').addEventListener('click', async () => { $('#pc-msg').textContent = 'Проверяю…'; const r = await api('pc/check', { method: 'POST', body: '{}' }); $('#pc-msg').textContent = r.text; });
   $('#pc-sch-save').addEventListener('click', async () => {
