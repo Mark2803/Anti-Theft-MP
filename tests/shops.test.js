@@ -3,7 +3,7 @@
 // копии лежат глубоко в каталоге и с другой обложкой. Теперь — поиск внутри магазина по словам.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { imageHashes } from '../src/common/similarity.js';
@@ -247,4 +247,34 @@ test('прогон с ИИ-агентом: копию с чужой обложк
   assert.ok(data.suspects['2000001'], 'уверенная копия по алгоритму тоже в базе');
   assert.ok(!w.opened.includes('3000001'), 'кастрюлю («не копия» по агенту) не открывали');
   assert.ok(run.notes.some((n) => /ИИ-агент/.test(n) && /токенов/.test(n)), 'в итогах — расход ИИ');
+});
+
+test('товары своего магазина (даже не из поля «Свои SKU») не идут ни ИИ, ни в счёт копий, ни в базу', async () => {
+  const data = {
+    settings: { mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: true, photoPerSku: 1, photoExtraPerRun: 0, similarBlocks: false, aiJudge: true, shopQueries: [] },
+    originals: {}, suspects: {}, seen: {}, sellers: {}, ai: { provider: 'deepseek', key: 'sk-test-0000000000', model: 'deepseek-flash' },
+  };
+  const repo = { ...memoryRepo(data), async addRun() {} };
+  const w = fakeWorld();
+  const pageJson = w.client.pageJson.bind(w.client);
+  w.client.pageJson = async (p) => (p === '/seller/chaynyy-master-ozon/' ? tiles([['1000002', 'Смола ГАБА Чайный Мастер 50 г', IMG('ours')]]) : pageJson(p));
+  const feed = [
+    { sku: '1000002', title: 'Смола ГАБА Чайный Мастер 50 г', images: [IMG('ours')], path: '/product/tovar-1000002/' },
+    { sku: '3000001', title: 'Кастрюля', images: [IMG('pot')], path: '/product/tovar-3000001/' },
+  ];
+  w.client.photoSearch = async (bytes, url, pages, opts) => { const items = feed.map((x, i) => ({ ...x, rank: i + 1, page: 1 })); await opts.onPage(items, 1); return items; };
+  const seenTiles = [];
+  const makeAgent = async () => {
+    const agent = async (mine, thumbs) => { seenTiles.push(...thumbs); return thumbs.map(() => 'no'); };
+    agent.stats = () => ({ calls: 1, inTok: 1, outTok: 1, usd: null, model: 'x' }); agent.model = 'x';
+    return agent;
+  };
+  const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
+  const r = await main({ repo, makeClient: () => w.client, makeAgent, makeJudge: async () => null, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  assert.ok(!r.error, r.error);
+  assert.deepEqual(seenTiles, [IMG('pot')], 'агенту показана только чужая плитка');
+  assert.ok(!w.opened.includes('1000002') && !data.suspects['1000002'], 'свой товар не открыт и не в базе');
+  const log = readFileSync(path.join(dir, 'log.txt'), 'utf8');
+  assert.match(log, /своих пропущено 1/);
+  assert.match(log, /Свой магазин «chaynyy-master-ozon»: товаров 1/);
 });

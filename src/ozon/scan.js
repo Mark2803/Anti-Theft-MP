@@ -152,6 +152,26 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     log(`Групп своих товаров: ${groups.length} (из ${origList.length} карточек)${groups.filter((g) => g.skus.length > 1).map((g) => `; «${g.title.slice(0, 40)}»: ${g.skus.join(', ')}`).join('')}`);
     const allMine = origList.flatMap((o) => o.images.map((i) => ({ ...i, sku: o.sku })));
 
+    // Все товары своего магазина — в сравнение не идут (ни ИИ, ни алгоритм, ни база). Раньше свои карточки,
+    // которых нет в поле «Свои SKU», попадали в счёт «копий» выдачи и отсекались только при открытии карточки.
+    for (const sku of Object.keys(originals)) mine.add(sku);
+    const ownSlugs = [...new Set([...mySlugs, ...settings.mySellers.filter((x) => /^[a-z0-9-]+$/.test(x)).map((x) => x.toLowerCase())])];
+    for (const slug of ownSlugs) {
+      const before = mine.size;
+      try {
+        for (let n = 1; n <= 20; n++) {
+          if (outOfPages('список своего магазина')) break;
+          await progress(`Свой магазин: страница ${n}`);
+          const j = await client.pageJson(`/seller/${slug}/${n > 1 ? `?page=${n}` : ''}`);
+          const found = j.notFound ? [] : extractProducts(j);
+          let fresh = 0;
+          for (const x of found) if (!mine.has(x.sku)) { mine.add(x.sku); fresh++; }
+          if (!found.length || !fresh) break;
+        }
+      } catch (e) { if (e instanceof BlockedError) throw e; log(`  свой магазин ${slug}: ${e.message}`); }
+      log(`Свой магазин «${slug}»: товаров ${mine.size - before} — в сравнение и базу не идут`);
+    }
+
     // Проверочный режим: нейросеть SSCD против нынешней сверки на выдачах по ссылкам Марка.
     // Находки не меняет — только цифры в журнал, заметку прогона и таблицу рядом с журналом.
     if (settings.sscdCheck && settings.checkLinks.length) {
@@ -462,6 +482,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         // а если есть ключ — агент смотрит все плитки страницы разом. Страница «похожая», если есть
         // хоть одна копия/спорная — по ней решаем, листать ли дальше.
         const onPage = async (items, n) => {
+          const own = items.filter((x) => mine.has(x.sku)).length;
           const theirs = items.filter((x) => !mine.has(x.sku) && x.images?.length);
           let hit = false;
           const algo = []; const thumbs = [];
@@ -484,11 +505,11 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
               hit = false;
               ok.forEach((x, k) => { verdicts.set(x.sku, res[k]); if (res[k] !== 'no') hit = true; });
               const cnt = (v) => res.filter((x) => x === v).length;
-              log(`    стр. ${n}: плиток ${theirs.length}, ИИ — копий ${cnt('copy')}, не уверен ${cnt('unsure')}, нет ${cnt('no')}; алгоритм — копий ${algo.filter((x) => x === 'copy').length}, спорных ${algo.filter((x) => x === 'maybe').length}`);
+              log(`    стр. ${n}: чужих плиток ${theirs.length}${own ? ` (своих пропущено ${own})` : ''}, ИИ — копий ${cnt('copy')}, не уверен ${cnt('unsure')}, нет ${cnt('no')}; алгоритм — копий ${algo.filter((x) => x === 'copy').length}, спорных ${algo.filter((x) => x === 'maybe').length}`);
               theirs.forEach((x, k) => { if (algo[k] === 'copy') hit = true; });
             }
           }
-          if (!agent) log(`    стр. ${n}: плиток ${theirs.length}, алгоритм — копий ${algo.filter((x) => x === 'copy').length}, спорных ${algo.filter((x) => x === 'maybe').length}`);
+          if (!agent) log(`    стр. ${n}: чужих плиток ${theirs.length}${own ? ` (своих пропущено ${own})` : ''}, алгоритм — копий ${algo.filter((x) => x === 'copy').length}, спорных ${algo.filter((x) => x === 'maybe').length}`);
           theirs.forEach((x, k) => { if (algo[k] === 'copy' || verdicts.get(x.sku) === 'copy') pageCopies++; else if (algo[k] === 'maybe' || verdicts.get(x.sku) === 'unsure') pageMaybe++; });
           return hit;
         };
