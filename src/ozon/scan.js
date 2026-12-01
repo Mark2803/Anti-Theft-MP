@@ -16,11 +16,17 @@ import { newSuspect, needsRecheck, sellersSummary, sellerSlug } from '../common/
 import { groupOriginals, parseGroups, photoPlan, baseTitle } from '../common/groups.js';
 import { makeAiJudge, AI_MODEL } from '../common/ai-judge.js';
 import { examples, learnedVerdict } from '../common/learn.js';
-import { extractProducts, extractProduct } from './parse.js';
+import { extractProducts, extractProduct, sellerIdFrom } from './parse.js';
 import { normalizeSettings, pagesForDay, isMySeller } from './settings.js';
 import { OzonClient, BlockedError } from './client.js';
 import { DIR, FILES, scanRunning } from './files.js';
 import { localRepo } from './repo.js';
+
+// Метка товаров, найденных поиском внутри магазина с копиями (их открываем всегда).
+export const SHOP_SEARCH = 'магазин (поиск)';
+const SEEN_V = 3;               // версия правил отсева; при смене все кандидаты проверяются заново
+const SUSPECT_SHOPS_PER_RUN = 6; // магазинов «под подозрением» (впервые) за прогон — чтобы хватило страниц на поиск по фото
+const AUTO_SHOPS_PER_RUN = 5;    // магазинов с новой уверенной копией — целиком в том же прогоне
 
 // repo — откуда данные (localRepo / remoteRepo); clientOptions — настройки браузера;
 // lockFile/logFile — свои файлы на этом компьютере; where — подпись в журнале.
@@ -211,24 +217,45 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       if (extra.photoK !== undefined) c.photoK = Math.min(c.photoK, extra.photoK);
       cands.set(x.sku, c);
     };
-    // Все товары магазина (до shopMaxPages страниц). Ответ — сколько товаров нашли.
+    // Магазин целиком (до shopMaxPages страниц) + поиск ВНУТРИ магазина по словам нашей тематики
+    // (shopQueries: «смола», «ча гао»…). Поиск внутри магазина важен: у больших магазинов
+    // («Все для дома» и т. п.) первые страницы — посторонние товары, а копии лежат глубже.
+    // Ответ — сколько товаров нашли.
     const scanShop = async (slug, name, addTo) => {
       let count = 0;
       const got = new Set();
+      let first = null;
       for (let n = 1; n <= settings.shopMaxPages; n++) {
         await progress(`Магазин «${name}», страница ${n}`);
         const j = await client.pageJson(`/seller/${slug}/${n > 1 ? `?page=${n}` : ''}`);
+        if (n === 1) first = j;
         const found = j.notFound ? [] : extractProducts(j);
         if (n === 1 && !found.length) log(`  магазин ${slug}: товаров на странице не нашёл (виджеты: ${Object.keys(j.widgetStates || {}).slice(0, 12).join(', ') || 'нет'})`);
         let fresh = 0;
         for (const x of found) { if (!got.has(x.sku)) { got.add(x.sku); count++; fresh++; } addTo(x, `магазин «${name}»`); }
         if (found.length < 5 || !fresh) break;
       }
+      const id = sellerIdFrom(slug, first);
+      if (!id) { log(`  магазин ${slug}: не нашёл номер продавца — поиск внутри магазина пропускаю`); return count; }
+      let hits = 0;
+      for (const q of settings.shopQueries) {
+        for (let n = 1; n <= settings.shopSearchPages; n++) {
+          await progress(`Магазин «${name}»: поиск «${q}»${n > 1 ? `, страница ${n}` : ''}`);
+          const j = await client.pageJson(`/search/?text=${encodeURIComponent(q)}&seller=${id}${n > 1 ? `&page=${n}` : ''}`);
+          const found = j.notFound ? [] : extractProducts(j);
+          let fresh = 0;
+          for (const x of found) { if (!got.has(x.sku)) { got.add(x.sku); count++; fresh++; hits++; } addTo(x, `${SHOP_SEARCH} «${name}»`); }
+          if (!found.length || !fresh) break; // Ozon отдаёт ~8 товаров на страницу — идём, пока есть новые
+        }
+      }
+      if (hits) log(`  магазин «${name}»: поиск внутри магазина добавил ${hits} товаров`);
       return count;
     };
-    // Магазины нарушителей и «на контроле» (идея Марка 28.11 и 30.11.2026): копии продаёт небольшое
-    // число магазинов. Такой магазин проверяется целиком — все его товары — раз в неделю.
-    const shops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.due && !mySlugs.includes(x.slug));
+    // Магазины нарушителей, «на контроле» и «под подозрением» (идея Марка 28.11 и 30.11.2026, исправлено 01.12.2026):
+    // копии продаёт небольшое число магазинов. Нарушитель и «на контроле» — целиком раз в неделю;
+    // магазин, где пока есть только непроверенные находки, — один раз (не больше SUSPECT_SHOPS_PER_RUN за прогон).
+    const allShops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.due && !mySlugs.includes(x.slug));
+    const shops = [...allShops.filter((x) => x.thief || x.watch), ...allShops.filter((x) => !x.thief && !x.watch).slice(0, SUSPECT_SHOPS_PER_RUN)];
     setStage(3, 'Магазины нарушителей', shops.length);
     est += shops.length * 3;
     const scannedShops = new Set();
@@ -236,7 +263,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       stage.done = k;
       const count = await scanShop(shop.slug, shop.name, add);
       scannedShops.add(shop.slug);
-      log(`Магазин ${shop.thief ? 'нарушителя' : 'на контроле'} «${shop.name}»: товаров ${count}`);
+      log(`Магазин ${shop.thief ? 'нарушителя' : shop.watch ? 'на контроле' : 'под подозрением'} «${shop.name}»: товаров ${count}`);
       await repo.saveSeller(shop.slug, { name: shop.name, lastScan: mskDate(now), scanned: count, rescan: false });
     }
 
@@ -282,7 +309,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const today = mskDate(now);
     const origTitles = origList.map((o) => baseTitle(o.title));
     let seenNew = {};
-    const markSeen = (c) => { seenNew[c.sku] = { img: c.images[0] || '', at: today, v: 2 }; };
+    const markSeen = (c) => { seenNew[c.sku] = { img: c.images[0] || '', at: today, v: SEEN_V }; };
     const flushSeen = async () => { if (Object.keys(seenNew).length) { await repo.saveSeen(seenNew); seenNew = {}; } };
     const newShops = new Map();
     // магазины с уверенной копией из этого прогона → проверить целиком (newShops, строка выше)
@@ -293,6 +320,8 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       done.add(c.sku);
       const fromPhoto = c.sources.has('по фото');
       const fromShop = [...c.sources].some((x) => x.startsWith('магазин'));
+      // Нашёлся поиском по нашим словам внутри магазина с копиями — открываем всегда.
+      const fromShopSearch = [...c.sources].some((x) => x.startsWith(SHOP_SEARCH));
       const fromQuery = [...c.sources].some((x) => x.startsWith('запрос'));
       const tile = await hashAll(c.images, 6);
       const quick = tile.length ? bestImageMatch(allMine, tile) : null;
@@ -301,6 +330,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         // По 2-му, 3-му… фото: обложка в выдаче может быть своя у вора — верх выдачи смотрим целиком.
         || (fromPhoto && c.photoK > 0 && c.rank <= settings.photoDeepTop)
         // Магазин вора: товары нашей тематики открываем целиком — вор мог взять не обложку.
+        || fromShopSearch
         || (fromShop && titleSim >= 30)
         // По запросам — только похожие названия (возможна копия описания).
         || (fromQuery && titleSim >= 50);
@@ -356,10 +386,11 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       await flushSeen();
     };
     const notSeen = (c) => {
-      // v: 2 — проверено новой сверкой фото (30.11.2026); старые отметки проверяем заново (это дёшево:
+      // v: SEEN_V — проверено текущими правилами (3 — с 01.12.2026: товары магазинов с копиями открываются
+      // шире); старые отметки проверяем заново (это дёшево:
       // сначала только фото из выдачи, карточка открывается лишь при подозрении).
       const s = seen[c.sku];
-      return !(s && s.v === 2 && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
+      return !(s && s.v === SEEN_V && s.img === (c.images[0] || '') && daysBetween(s.at, today) < 30);
     };
     // Сначала самые многообещающие: из поиска по фото (по месту в выдаче), потом магазины, потом остальное.
     const order = (c) => (c.sources.has('по фото') ? c.rank : 500) + ([...c.sources].some((x) => x.startsWith('магазин')) ? 0 : 100);
@@ -373,7 +404,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     if (settings.autoShopScan) {
       const known = Object.fromEntries(sellersSummary(Object.values(suspects), sellersData, now).map((x) => [x.slug, x]));
       const queue = [...newShops.entries()].filter(([slug]) => !scannedShops.has(slug) && known[slug]?.status !== 'ok'
-        && !(known[slug]?.lastScan && daysBetween(known[slug].lastScan, today) < 7)).slice(0, 3);
+        && !(known[slug]?.lastScan && daysBetween(known[slug].lastScan, today) < 7)).slice(0, AUTO_SHOPS_PER_RUN);
       for (const [slug, name] of queue) {
         const more = new Map();
         const count = await scanShop(slug, name, (x, source) => {

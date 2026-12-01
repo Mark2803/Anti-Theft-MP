@@ -239,7 +239,13 @@ export function sellersSummary(suspects, sellers = {}, now = new Date()) {
     // «На контроле» — робот сам нашёл в магазине уверенную копию и проверил его целиком;
     // дальше магазин перепроверяется раз в неделю, пока Марк не отметит «Не нарушитель».
     const watch = !thief && s.status === 'watch';
-    const due = (thief || watch) && (s.rescan || !s.lastScan || daysBetween(s.lastScan, today) >= SHOP_RESCAN_DAYS);
-    return { ...m, status: s.status || '', thief, watch, lastScan: s.lastScan || '', scanned: s.scanned || 0, rescan: Boolean(s.rescan), due, note: s.note || '' };
+    // «Под подозрением» — есть находки (не «не копия»), но Марк их ещё не подтвердил.
+    // Такой магазин робот один раз проверяет целиком: копии обычно лежат пачкой (исправление 01.12.2026).
+    const suspect = !thief && !watch && s.status !== 'ok' && m.total > 0;
+    const due = ((thief || watch) && (s.rescan || !s.lastScan || daysBetween(s.lastScan, today) >= SHOP_RESCAN_DAYS))
+      || (suspect && (s.rescan || !s.lastScan));
+    // Показывать ли в списке: магазин, где все находки — «не копия», и без отметок, — не нарушитель.
+    const shown = m.total > 0 || thief || watch || s.status === 'ok';
+    return { ...m, status: s.status || '', thief, watch, suspect, shown, lastScan: s.lastScan || '', scanned: s.scanned || 0, rescan: Boolean(s.rescan), due, note: s.note || '' };
   }).sort((a, b) => b.thief - a.thief || b.total - a.total);
 }

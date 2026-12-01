@@ -194,3 +194,12 @@ export function looksBlocked(status, text) {
   const t = String(text || '').slice(0, 3000).toLowerCase();
   return /<html|captcha|antibot|доступ ограничен|подтвердите, что вы не робот|variti/.test(t) && !t.trim().startsWith('{');
 }
+
+// Числовой номер продавца Ozon — нужен для поиска внутри магазина (/search/?text=…&seller=ID).
+// Обычно он в конце адреса магазина (…-4429084), иначе — в ссылке «О магазине» (seller_id=…).
+export function sellerIdFrom(slug, json) {
+  const m = String(slug || '').match(/-(\d{4,})$/);
+  if (m) return m[1];
+  const t = json ? JSON.stringify(json) : '';
+  return (t.match(/seller_id=(\d{3,})/) || [])[1] || '';
+}

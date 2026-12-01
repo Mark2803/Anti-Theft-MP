@@ -25,6 +25,10 @@ export const DEFAULT_SETTINGS = {
   groups: [],           // ручные группы своих товаров (строка — SKU через пробел); остальные робот группирует сам
   searchByQueries: false, // дополнительно искать по поисковым запросам (названиям) — по решению Марка 30.11.2026 выключено
   shopMaxPages: 15,     // сколько страниц магазина нарушителя просматривать при полной проверке
+  // Поиск внутри магазина с копиями (01.12.2026): у больших магазинов копии глубоко в каталоге,
+  // поиск по этим словам с фильтром продавца находит их сразу. Найденные так товары открываются целиком.
+  shopQueries: ['смола', 'ча гао', 'чайная паста', 'габа'],
+  shopSearchPages: 5,   // страниц выдачи на каждое слово внутри магазина
   autoShopScan: true,   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
   aiJudge: true,        // спорные пары фото показывать дешёвой модели Claude Haiku (нужен ключ ANTHROPIC_API_KEY)
   aiMaxPerRun: 40,      // не больше стольких обращений к ИИ за прогон
@@ -69,6 +73,8 @@ export function normalizeSettings(input = {}) {
     groups: list(Array.isArray(input.groups) ? input.groups : String(input.groups ?? '').split('\n'), 50).map((g) => g.replace(/[^\d]+/g, ' ').trim()).filter((g) => g.split(' ').length > 1),
     searchByQueries: input.searchByQueries === undefined ? d.searchByQueries : Boolean(input.searchByQueries),
     shopMaxPages: clampInt(input.shopMaxPages, 1, 60, d.shopMaxPages),
+    shopQueries: list(input.shopQueries ?? d.shopQueries, 20).map((q) => q.slice(0, 60)),
+    shopSearchPages: clampInt(input.shopSearchPages, 1, 10, d.shopSearchPages),
     autoShopScan: input.autoShopScan === undefined ? d.autoShopScan : Boolean(input.autoShopScan),
     aiJudge: input.aiJudge === undefined ? d.aiJudge : Boolean(input.aiJudge),
     aiMaxPerRun: clampInt(input.aiMaxPerRun, 0, 300, d.aiMaxPerRun),

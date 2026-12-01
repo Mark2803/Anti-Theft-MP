@@ -1,0 +1,140 @@
+// Проверка магазинов с копиями (ошибка, найденная 01.12.2026): робот находил 25 магазинов и только
+// 19 копий. Магазины с непроверенными находками целиком не проверялись, а в больших магазинах
+// копии лежат глубоко в каталоге и с другой обложкой. Теперь — поиск внутри магазина по словам.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { imageHashes } from '../src/common/similarity.js';
+import { newSuspect, applyRecheck, sellersSummary } from '../src/common/lifecycle.js';
+import { sellerIdFrom } from '../src/ozon/parse.js';
+import { normalizeSettings } from '../src/ozon/settings.js';
+import { main } from '../src/ozon/scan.js';
+
+const sample = (f, w, h, crop = 0) => Array.from({ length: w * h }, (_, i) => {
+  const u = crop + ((i % w) + 0.5) / w * (1 - 2 * crop); const v = crop + (Math.floor(i / w) + 0.5) / h * (1 - 2 * crop);
+  return Math.max(0, Math.min(255, Math.round(f(u, v)[0])));
+});
+const pixels = (f) => {
+  const rgb4 = [];
+  for (let i = 0; i < 16; i++) rgb4.push(...f(((i % 4) + 0.5) / 4, (Math.floor(i / 4) + 0.5) / 4)[1]);
+  return { g32: sample(f, 32, 32), g32m: sample(f, 32, 32, 0.05), g32c: sample(f, 32, 32, 0.1), g9: sample(f, 9, 8), rgb4 };
+};
+const px = (g, c = [g, g, g]) => [g, c];
+const ours = (u, v) => {
+  const bag = u > 0.15 && u < 0.5 && v > 0.2 && v < 0.85;
+  const text = u > 0.58 && u < 0.92 && v > 0.15 && v < 0.75 && Math.floor(v * 18) % 3 === 0;
+  const g = bag ? 190 - 60 * v : text ? 230 : 40 + 25 * Math.sin(u * 9) * Math.cos(v * 7);
+  return px(g, bag ? [200, 160, 90] : [g, g * 0.8, g * 0.6]);
+};
+const other = (u, v) => {
+  const bag = u > 0.45 && u < 0.85 && v > 0.15 && v < 0.9;
+  const text = u > 0.08 && u < 0.4 && v > 0.3 && v < 0.9 && Math.floor(v * 11) % 2 === 0;
+  const g = bag ? 120 + 70 * u : text ? 220 : 35 + 20 * Math.cos(u * 5 + v * 3);
+  return px(g, bag ? [90, 120, 60] : [g, g * 0.8, g * 0.6]);
+};
+const pot = (u, v) => px(u < 0.5 ? 240 : 30 + 200 * v, [200, 50, 50]);
+const withLogo = (f) => (u, v) => (u > 0.72 && v > 0.82 ? px(250, [250, 250, 250]) : f(u, v));
+
+const IMG = (n) => `https://ir.ozone.ru/s3/multimedia-1/${n}.jpg`;
+const PIC = { [IMG('ours')]: ours, [IMG('other')]: other, [IMG('pot')]: pot, [IMG('ours-logo')]: withLogo(ours) };
+const SHOP = 'vor-tea-4429084';
+
+const productJson = (title, images, seller = SHOP) => ({ widgetStates: {
+  'webGallery-1': JSON.stringify({ images: images.map((src) => ({ src })) }),
+  'webProductHeading-1': JSON.stringify({ title }),
+  'webCurrentSeller-1': JSON.stringify({ name: 'Вор', link: `/seller/${seller}/` }),
+} });
+const tiles = (items) => ({ widgetStates: {
+  'tileGridDesktop-1': JSON.stringify({ items: items.map(([sku, title, img]) => ({ action: { link: `/product/tovar-${sku}/` }, mainState: [{ text: title }], tileImage: { items: [{ image: { link: img } }] } })) }),
+} });
+
+function fakeWorld() {
+  const products = {
+    1000001: productJson('Смола шу пуэра Чайный Мастер, 50 г', [IMG('ours')], 'chaynyy-master-ozon'),
+    2000001: productJson('Смола шу пуэра, 50 г', [IMG('ours-logo')]),
+    // Копия с СВОЕЙ обложкой: наше фото только вторым слайдом, название не похоже на наше.
+    2000002: productJson('Бодрящий напиток для энергии, 3,5 г', [IMG('other'), IMG('ours-logo')]),
+    3000001: productJson('Кастрюля эмалированная 3 л', [IMG('pot')]),
+  };
+  const pages = {
+    // Каталог большого магазина: первые страницы — посторонние товары.
+    [`/seller/${SHOP}/`]: tiles([['3000001', 'Кастрюля эмалированная 3 л', IMG('pot')]]),
+    // Поиск внутри магазина по слову «смола» находит копию.
+    [`/search/?text=${encodeURIComponent('смола')}&seller=4429084`]: tiles([['2000002', 'Бодрящий напиток для энергии, 3,5 г', IMG('other')]]),
+  };
+  const opened = []; const asked = [];
+  const client = {
+    pages: 0, images: 0,
+    async start() {}, async close() {},
+    async pageJson(p) { asked.push(p); this.pages++; return pages[p] || { widgetStates: {} }; },
+    async productPages(sku) { opened.push(String(sku)); this.pages++; return { pages: [products[sku] || { notFound: true }], path: `/product/tovar-${sku}/` }; },
+    async imageBytes(url) { this.images++; if (!PIC[url]) throw new Error('нет фото'); return url; },
+    async imagePixels(url) { return pixels(PIC[url]); },
+    async thumbJpeg(b) { return b; },
+    async photoSearch() { return []; },
+  };
+  return { client, opened, asked };
+}
+
+function memoryRepo(data) {
+  return {
+    data,
+    async bundle() { return JSON.parse(JSON.stringify(data)); },
+    async saveOriginals(o) { Object.assign(data.originals, o); },
+    async recheck(sku, check, minPhoto) { data.suspects[sku] = applyRecheck(data.suspects[sku], check, { minPhoto }); return data.suspects[sku]; },
+    async addSuspect(s) { data.suspects[s.sku] ||= s; },
+    async saveSeen(s) { Object.assign(data.seen, s); },
+    async saveSeller(slug, patch) { data.sellers[slug] = { ...(data.sellers[slug] || {}), ...patch }; },
+    async addRun() {}, async progress() {},
+  };
+}
+
+test('номер продавца для поиска внутри магазина: из адреса или со страницы магазина', () => {
+  assert.equal(sellerIdFrom('flagmanskiy-magazin-chaynogo-pomestya-4429084'), '4429084');
+  assert.equal(sellerIdFrom('tea-doctor-flagship-store', { widgetStates: { 'x-1': '{"link":"/modal/shop-in-shop-info?seller_id=4355553"}' } }), '4355553');
+  assert.equal(sellerIdFrom('li38', { widgetStates: {} }), '');
+});
+
+test('магазины: «не копии» не считаются, магазин с непроверенной находкой проверяется целиком один раз', () => {
+  const now = new Date('2026-12-01T03:00:00Z');
+  const mk = (sku, slug, status) => ({ ...newSuspect({ sku, now, source: 'по фото', match: { photo: 90, text: 0 }, product: { title: 't', seller: slug, sellerUrl: `https://www.ozon.ru/seller/${slug}/`, images: [] }, original: { sku: '1' } }), status });
+  const list = sellersSummary([mk('1', 'a-1', 'new'), mk('2', 'b-2', 'dismissed'), mk('3', 'c-3', 'confirmed')], { 'd-4': { name: 'D' } }, now);
+  const by = Object.fromEntries(list.map((x) => [x.slug, x]));
+  assert.equal(by['a-1'].suspect, true); assert.equal(by['a-1'].due, true); assert.equal(by['a-1'].shown, true);
+  assert.equal(by['b-2'].shown, false); assert.equal(by['b-2'].due, false); // только «не копия»
+  assert.equal(by['d-4'].shown, false); // запись без находок
+  assert.equal(by['c-3'].thief, true);
+  assert.equal(list.filter((x) => x.shown).length, 2);
+  // Проверен целиком — «под подозрением» больше не проверяется каждый прогон.
+  const again = sellersSummary([mk('1', 'a-1', 'new')], { 'a-1': { lastScan: '2026-12-01' } }, now);
+  assert.equal(again[0].due, false);
+});
+
+test('настройки: слова для поиска внутри магазина', () => {
+  const s = normalizeSettings({});
+  assert.deepEqual(s.shopQueries, ['смола', 'ча гао', 'чайная паста', 'габа']);
+  assert.equal(s.shopSearchPages, 5);
+  assert.deepEqual(normalizeSettings({ shopQueries: 'габа\nсмола габа' }).shopQueries, ['габа', 'смола габа']);
+});
+
+test('прогон: магазин с непроверенной находкой проверяется, копия с чужой обложкой находится поиском внутри магазина', async () => {
+  const now = new Date();
+  const old = newSuspect({ sku: '2000001', now, source: 'по фото', match: { photo: 95, text: 0 }, product: { title: 'Смола шу пуэра, 50 г', seller: 'Вор', sellerUrl: `https://www.ozon.ru/seller/${SHOP}/`, images: [IMG('ours-logo')] }, original: { sku: '1000001' } });
+  const data = {
+    settings: { mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: false, similarBlocks: false, aiJudge: false, shopQueries: ['смола', 'габа'] },
+    originals: {}, suspects: { 2000001: old }, seen: {}, sellers: {},
+  };
+  const repo = memoryRepo(data);
+  const w = fakeWorld();
+  const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
+  const r = await main({ repo, makeClient: () => w.client, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  assert.ok(!r.error, r.error);
+  assert.ok(w.asked.includes(`/seller/${SHOP}/`), 'каталог магазина просмотрен');
+  assert.ok(w.asked.includes(`/search/?text=${encodeURIComponent('смола')}&seller=4429084`), 'поиск внутри магазина');
+  assert.ok(data.suspects['2000002'], 'копия со своей обложкой найдена');
+  assert.match(data.suspects['2000002'].source, /магазин \(поиск\)/);
+  assert.ok(!w.opened.includes('3000001'), 'посторонний товар магазина не открывался');
+  assert.ok(data.sellers[SHOP]?.lastScan, 'магазин отмечен проверенным');
+});

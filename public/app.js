@@ -119,7 +119,8 @@ function matchesQuery(x) {
 function viewCounts() {
   const out = {};
   for (const v of ['todo', 'complain', 'hanging', 'removed', 'all', 'dismissed', 'archive']) out[v] = state.suspects.filter((x) => inViewOf(x, v)).length;
-  out.shops = (state.sellers || []).length;
+  // Считаем только магазины с копиями (или с вашей отметкой); где все находки — «не копия», не считаем.
+  out.shops = (state.sellers || []).filter((m) => m.shown !== false).length;
   return out;
 }
 
@@ -154,13 +155,16 @@ function renderJournal() {
 
 // Магазины: продавцы найденных копий; нарушители проверяются роботом целиком раз в неделю.
 function renderShops() {
-  const list = state.sellers || [];
+  const all = state.sellers || [];
+  const list = all.filter((m) => m.shown !== false);
+  const hidden = all.length - list.length;
   if (!list.length) { $('#list').innerHTML = '<p class="empty-list">Магазинов пока нет — они появятся, когда робот найдёт копии.</p>'; return; }
   $('#list').innerHTML = `<p class="hint">Как только робот находит в магазине уверенную копию, он сразу проверяет весь магазин и берёт его «на контроль» — перепроверка раз в неделю. Нарушителем магазин становится, когда вы подтверждаете хотя бы одну его копию. «Не нарушитель» — магазин больше целиком не проверяется.</p>
+  ${hidden ? `<p class="hint">Не показано магазинов: ${hidden} — все их находки вы (или робот) отметили «не копия».</p>` : ''}
   <table class="shops"><thead><tr><th>Магазин</th><th>Статус</th><th>Копии</th><th>Проверен целиком</th><th></th></tr></thead><tbody>
   ${list.map((m) => `<tr data-slug="${esc(m.slug)}">
     <td><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a><div class="hint">${esc(m.slug)}</div></td>
-    <td>${m.thief ? '<span class="tag thief">Нарушитель</span>' : m.status === 'ok' ? '<span class="tag okshop">Не нарушитель</span>' : m.watch ? '<span class="tag thief">На контроле</span>' : '<span class="tag">Под подозрением</span>'}</td>
+    <td>${m.thief ? '<span class="tag thief">Нарушитель</span>' : m.status === 'ok' ? '<span class="tag okshop">Не нарушитель</span>' : m.watch ? '<span class="tag thief">На контроле</span>' : `<span class="tag">Под подозрением</span>${m.lastScan ? '' : '<div class="hint">робот проверит целиком</div>'}`}</td>
     <td><button class="link" data-seller-view="${esc(m.name)}">всего ${m.total}</button>${m.toCheck ? ` · проверить ${m.toCheck}` : ''}${m.confirmed ? ` · без жалобы ${m.confirmed}` : ''}${m.complained ? ` · жалоба ${m.complained}` : ''}${m.removed ? ` · удалено ${m.removed}` : ''}${m.dismissed ? ` · не копии ${m.dismissed}` : ''}</td>
     <td>${m.lastScan ? `${fmtDate(m.lastScan)}, товаров ${m.scanned}` : '—'}${(m.thief || m.watch) && m.due ? '<div class="hint">в следующий прогон</div>' : ''}</td>
     <td><div class="row">
@@ -274,11 +278,11 @@ async function bulk(action, skus) {
   } catch (err) { toast(err.message); }
 }
 
-const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoDeepTop', 'shopMaxPages', 'aiMaxPerRun'];
+const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun'];
 function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;
-  for (const k of ['mySkus', 'mySellers', 'queries', 'groups']) f.elements[k].value = (s[k] || []).join('\n');
+  for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'groups']) f.elements[k].value = (s[k] || []).join('\n');
   for (const k of NUM_SETTINGS) f.elements[k].value = s[k];
   for (const k of ['autoShopScan', 'aiJudge']) f.elements[k].checked = s[k];
   f.elements.searchByQueries.checked = s.searchByQueries;
@@ -391,7 +395,7 @@ $('#settings').addEventListener('input', (e) => { e.currentTarget.dataset.dirty 
 $('#settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget; const body = {};
-  for (const k of ['mySkus', 'mySellers', 'queries', 'groups']) body[k] = f.elements[k].value.split('\n');
+  for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'groups']) body[k] = f.elements[k].value.split('\n');
   for (const k of NUM_SETTINGS) body[k] = Number(f.elements[k].value);
   for (const k of ['autoShopScan', 'aiJudge']) body[k] = f.elements[k].checked;
   body.searchByQueries = f.elements.searchByQueries.checked;
