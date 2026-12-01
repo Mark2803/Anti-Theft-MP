@@ -32,11 +32,16 @@ export async function runSscdCheck({ client, net, links, allMine, mine, pages = 
     const id = imageIdFrom(link);
     if (!id) { log(`  ссылка ${k + 1}: нет image_id — пропускаю (${String(link).slice(0, 80)})`); continue; }
     await progress(`Нейросеть: выдача по ссылке ${k + 1} из ${links.length}`);
-    const items = await client.imageFeed(id, pages);
+    log(`  ссылка ${k + 1}: листаю выдачу (до ${pages} стр., пауза между страницами как обычно — это несколько минут)…`);
+    const items = await client.imageFeed(id, pages, {
+      onPage: async (more, p) => { log(`    стр. ${p}: товаров ${more.length}`); await progress(`Нейросеть: выдача, стр. ${p}`); return true; },
+    }) || [];
+    log(`  ссылка ${k + 1}: в выдаче ${items.length} товаров — сверяю обложки (алгоритм и нейросеть)…`);
     let n = 0;
     for (const x of items) {
       if (mine.has(x.sku) || !x.images?.[0]) continue;
       if (++n % 12 === 1) await progress(`Нейросеть: ссылка ${k + 1}, товар ${n} из ${items.length}`);
+      if (n % 48 === 0) log(`    сверено ${n} из ${items.length}`);
       const url = x.images[0];
       let bytes;
       try { bytes = await client.imageBytes(url); } catch (e) { if (e instanceof BlockedError) throw e; continue; }
@@ -51,7 +56,7 @@ export async function runSscdCheck({ client, net, links, allMine, mine, pages = 
         cos: best.c, net: band(best.c), netMine: best.sku,
       });
     }
-    log(`  ссылка ${k + 1}: товаров в выдаче ${items.length}, сверено ${n}`);
+    log(`  ссылка ${k + 1}: сверено ${n} (своих и без фото пропущено ${items.length - n})`);
   }
   return summarize(rows, { log, csvFile });
 }
