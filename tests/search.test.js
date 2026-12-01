@@ -165,13 +165,15 @@ test('настройки v2: только поиск по фото, новая �
   assert.equal(old.searchByQueries, false);
   assert.equal(old.minPhoto, 60);
   assert.equal(old.photoPerSku, 6);
-  assert.equal(old.v, 6);
+  assert.equal(old.v, 7);
   assert.equal(old.photoResultPages, 40, 'выдача по фото листается глубоко');
   const again = normalizeSettings({ ...old, searchByQueries: true, minPhoto: 70 });
   assert.equal(again.searchByQueries, true, 'после перехода Марк может снова включить запросы');
   assert.equal(again.minPhoto, 70);
   assert.equal(again.autoShopScan, true);
-  assert.equal(again.aiJudge, true, 'ИИ-агент по просьбе Марка 01.12.2026 (работает только с ключом)');
+  assert.equal(again.aiProvider, 'deepseek', 'ИИ по умолчанию — DeepSeek (работает из России; без ключа ИИ нет)');
+  assert.equal(normalizeSettings({ ...again, aiProvider: 'none' }).aiJudge, false);
+  assert.equal(normalizeSettings({ aiProvider: 'gemini', aiModels: { gemini: 'gemini-x' } }).aiModels.gemini, 'gemini-x');
   assert.deepEqual(normalizeSettings({ v: 2, groups: '5001307208, 5001307209\n1' }).groups, ['5001307208 5001307209']);
 });
 

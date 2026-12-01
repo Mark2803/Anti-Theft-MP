@@ -215,7 +215,7 @@ test('прогон: мусорная спорная находка убирае�
 test('прогон с ИИ-агентом: копию с чужой обложкой находит агент, мусор не открывается, свои SKU не попадают', async () => {
   const data = {
     settings: { mySkus: ['1000001'], mySellers: ['chaynyy-master-ozon'], photoSearch: true, photoPerSku: 1, photoExtraPerRun: 0, similarBlocks: false, aiJudge: true, shopQueries: [] },
-    originals: {}, suspects: {}, seen: {}, sellers: {}, aiKey: 'sk-ant-test-0000000000000000000000',
+    originals: {}, suspects: {}, seen: {}, sellers: {}, ai: { provider: 'deepseek', key: 'sk-test-0000000000', model: 'deepseek-flash' },
   };
   let run;
   const repo = { ...memoryRepo(data), async addRun(r) { run = r; } };
@@ -228,16 +228,17 @@ test('прогон с ИИ-агентом: копию с чужой обложк
   ];
   w.client.photoSearch = async (bytes, url, pages, opts) => { const items = feed.map((x, i) => ({ ...x, rank: i + 1, page: 1 })); await opts.onPage(items, 1); return items; };
   const seenTiles = []; let gotKey = '';
-  const makeAgent = async ({ apiKey }) => {
-    gotKey = apiKey;
+  const makeAgent = async ({ ai }) => {
+    gotKey = ai.key;
     const agent = async (mine, thumbs) => { seenTiles.push(...thumbs); return thumbs.map((t) => (t === IMG('other') ? 'copy' : 'no')); };
-    agent.stats = () => ({ calls: 1, inTok: 1000, outTok: 50, usd: 0.000125 });
+    agent.stats = () => ({ calls: 1, inTok: 1000, outTok: 50, usd: null, model: 'deepseek-flash' });
+    agent.model = 'DeepSeek, deepseek-flash';
     return agent;
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'antivor-'));
-  const r = await main({ repo, makeClient: () => w.client, makeAgent, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
+  const r = await main({ repo, makeClient: () => w.client, makeAgent, makeJudge: async () => null, lockFile: path.join(dir, 'lock'), logFile: path.join(dir, 'log.txt'), where: 'тест' });
   assert.ok(!r.error, r.error);
-  assert.equal(gotKey, data.aiKey, 'ключ из поля «Ключ ИИ» в настройках');
+  assert.equal(gotKey, data.ai.key, 'ключ выбранного ИИ — с сервера');
   assert.ok(!seenTiles.includes(IMG('ours')), 'свою карточку агенту не показываем');
   assert.ok(!data.suspects['1000001'], 'свой SKU в базу не попал');
   // Обложка 2000002 чужая (алгоритм по плитке молчит) — открыл её робот по слову агента, а наше фото нашлось 2-м слайдом.
@@ -245,5 +246,5 @@ test('прогон с ИИ-агентом: копию с чужой обложк
   assert.equal(data.suspects['2000002'].seller, 'Вор');
   assert.ok(data.suspects['2000001'], 'уверенная копия по алгоритму тоже в базе');
   assert.ok(!w.opened.includes('3000001'), 'кастрюлю («не копия» по агенту) не открывали');
-  assert.ok(run.notes.some((n) => /ИИ-агент/.test(n) && /\$/.test(n)), 'в итогах — цена прогона');
+  assert.ok(run.notes.some((n) => /ИИ-агент/.test(n) && /токенов/.test(n)), 'в итогах — расход ИИ');
 });

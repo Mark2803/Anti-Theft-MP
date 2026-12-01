@@ -15,7 +15,8 @@ export const FILES = {
   run: path.join(DIR, 'run.json'),
   lock: path.join(DIR, 'scan.lock'),
   log: path.join(DIR, 'last-run.log'),
-  aiKey: path.join(DIR, 'ai-key.json'), // ключ Claude API (Марк меняет в настройках; наружу видны только последние 4 знака)
+  aiKey: path.join(DIR, 'ai-key.json'),   // старый файл: ключ Claude (переносится в ai-keys.json)
+  aiKeys: path.join(DIR, 'ai-keys.json'), // ключи ИИ по провайдерам { deepseek: { key, folder, at }, … }; наружу — только последние 4 знака
 };
 
 // Номер процесса идущего прогона или 0.

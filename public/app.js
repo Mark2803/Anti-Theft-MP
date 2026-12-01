@@ -1,5 +1,6 @@
 // Интерфейс «Антивора». Обычный JS без сборки.
 import { APP_VERSION } from './version.js';
+let aiModels = {}; // модели ИИ по провайдерам (из настроек; поле «Модель»)
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SKU_RE = /^\d{5,12}$/;
@@ -44,8 +45,8 @@ async function login() {
 // --- Данные ---
 async function load() {
   state = await api('ozon/state');
-  showAiKey(state.aiKey);
   render();
+  showAi();
 }
 
 function render() {
@@ -81,7 +82,8 @@ function render() {
   const q = (state.quality || []).filter((m) => m.yes + m.no > 0);
   if (q.length) info += `<p class="hint">По вашим отметкам: ${q.map((m) => `«${esc(m.how)}» — копий ${m.yes}, не копий ${m.no}${m.open ? `, ждут ${m.open}` : ''}`).join('; ')}. Робот запоминает ваши решения: такое же фото, отмеченное «не копия», больше не предлагает, а фото подтверждённой копии узнаёт у других SKU.</p>`;
   // Ключ ИИ не введён — заметная подсказка, где его вставить.
-  if (state.aiKey && !state.aiKey.set && state.settings?.aiJudge) info = `<p class="err">ИИ-агент включён, но ключ ИИ не введён. Вставьте его внизу страницы: «Настройки робота» → поле «Ключ ИИ (Claude API)» → «Сохранить ключ» → «Проверить ключ». <a href="#ai-key-row" class="open-ai-key">Открыть</a></p>${info}`;
+  const aiSel = state.settings?.aiProvider;
+  if (state.ai && aiSel && aiSel !== 'none' && !state.ai.providers[aiSel]?.set) info = `<p class="err">Выбран ИИ «${esc(state.ai.providers[aiSel].name)}», но его ключ не введён — робот работает без ИИ. Внизу страницы: «Настройки робота» → «ИИ для проверки копий» → ключ → «Сохранить ключ» → «Проверить». <a href="#ai-key-row" class="open-ai-key">Открыть</a></p>${info}`;
   // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
   if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
   else if (last && last.where === 'компьютер' && last.version !== state.version) info = `<p class="err">Последний прогон сделала старая версия робота на компьютере${last.version ? ` (${esc(last.version)})` : ''}. Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
@@ -297,7 +299,9 @@ function renderSettings() {
   if (f.dataset.dirty) return;
   for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'knownSkus', 'groups']) f.elements[k].value = (s[k] || []).join('\n');
   for (const k of NUM_SETTINGS) f.elements[k].value = s[k];
-  for (const k of ['autoShopScan', 'aiJudge']) f.elements[k].checked = s[k];
+  f.elements.autoShopScan.checked = s.autoShopScan;
+  f.elements.aiProvider.value = s.aiProvider;
+  aiModels = { ...s.aiModels };
   f.elements.searchByQueries.checked = s.searchByQueries;
   f.elements.similarBlocks.checked = s.similarBlocks;
   f.elements.photoSearch.checked = s.photoSearch;
@@ -445,7 +449,9 @@ $('#settings').addEventListener('submit', async (e) => {
   const f = e.currentTarget; const body = {};
   for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'knownSkus', 'groups']) body[k] = f.elements[k].value.split('\n');
   for (const k of NUM_SETTINGS) body[k] = Number(f.elements[k].value);
-  for (const k of ['autoShopScan', 'aiJudge']) body[k] = f.elements[k].checked;
+  body.autoShopScan = f.elements.autoShopScan.checked;
+  body.aiProvider = f.elements.aiProvider.value;
+  body.aiModels = aiModels;
   body.searchByQueries = f.elements.searchByQueries.checked;
   body.similarBlocks = f.elements.similarBlocks.checked;
   body.photoSearch = f.elements.photoSearch.checked;
@@ -535,25 +541,46 @@ if (await login()) {
   } else setInterval(() => { if (state?.run?.running) load().catch(() => {}); }, 20_000);
 }
 
-// --- Ключ ИИ (Claude API): отдельное поле, меняется в любой момент ---
-function showAiKey(k) {
-  if (!k) return;
-  $('#ai-key').placeholder = k.set ? `сохранён: …${k.tail} (вставьте новый, чтобы заменить)` : 'sk-ant-…';
-  $('#ai-key-del').hidden = !k.set;
+// --- Выбор ИИ и ключи (решение Марка 01.12.2026): у каждого ИИ свой ключ, меняется в любой момент ---
+var AI_HELP = { // var: страница вызывает showAi() раньше, чем дочитан этот кусок
+  none: 'Без ИИ робот решает сам по сверке фото; спорное — к вам на «Проверку глазами».',
+  deepseek: 'Ключ: platform.deepseek.com → API keys. Модель с картинками — deepseek-flash. Работает из России.',
+  yandex: 'Ключ и ID каталога: aistudio.yandex.ru → API-ключи (права ai.languageModels.user), ID каталога — у названия каталога. Модель с картинками — qwen3.6-35b-a3b. Работает из России, оплата в рублях.',
+  openai: 'Ключ: platform.openai.com → API keys. Из России API не пускает — нужен зарубежный адрес у сервера и компьютера.',
+  gemini: 'Ключ: aistudio.google.com → Get API key. Из России API не пускает.',
+  anthropic: 'Ключ: console.anthropic.com → API Keys. Из России API не пускает.',
+};
+function aiCur() { return $('#settings').elements.aiProvider.value; }
+function showAi() {
+  const id = aiCur(); const p = state?.ai?.providers?.[id];
+  const on = id !== 'none';
+  $('#ai-key-fields').hidden = !on; $('#ai-key-buttons').hidden = !on;
+  $('#ai-help').textContent = (AI_HELP || {})[id] || '';
+  if (!on || !p) { $('#ai-key-info').textContent = ''; return; }
+  $('#ai-name').textContent = p.name;
+  $('#ai-key').placeholder = p.set ? `сохранён: …${p.tail} (вставьте новый, чтобы заменить)` : 'вставьте ключ';
+  $('#ai-key-del').hidden = !p.set;
+  $('#ai-folder-box').hidden = !p.folder && id !== 'yandex';
+  $('#ai-folder').value = p.folder || '';
+  $('#ai-model').value = aiModels[id] || p.model;
 }
+$('#settings').elements.aiProvider.addEventListener('change', () => { $('#ai-key-info').textContent = 'Выбор ИИ сохранится кнопкой «Сохранить настройки».'; showAi(); });
+$('#ai-model').addEventListener('input', () => { aiModels[aiCur()] = $('#ai-model').value.trim(); $('#settings').dataset.dirty = '1'; });
 async function aiKeyCall(key, okText) {
   try {
-    const r = await api('ozon/ai-key', { method: 'POST', body: JSON.stringify({ key }) });
-    $('#ai-key').value = ''; showAiKey(r); toast(okText);
+    await api('ozon/ai-key', { method: 'POST', body: JSON.stringify({ provider: aiCur(), key, folder: $('#ai-folder').value.trim() }) });
+    $('#ai-key').value = ''; toast(okText); await load();
   } catch (e) { $('#ai-key-info').textContent = e.message; }
 }
-$('#ai-key-save').addEventListener('click', () => { const k = $('#ai-key').value.trim(); if (k) aiKeyCall(k, 'Ключ ИИ сохранён — работает со следующего прогона'); });
-$('#ai-key-del').addEventListener('click', () => { if (confirm('Удалить ключ ИИ? Робот будет работать без ИИ.')) aiKeyCall('', 'Ключ ИИ удалён'); });
+$('#ai-key-save').addEventListener('click', () => { const k = $('#ai-key').value.trim(); if (k || $('#ai-folder').value.trim()) aiKeyCall(k || null, 'Сохранено — работает со следующего прогона'); });
+$('#ai-key-del').addEventListener('click', () => { if (confirm('Удалить ключ этого ИИ?')) aiKeyCall('', 'Ключ удалён'); });
 $('#ai-key-test').addEventListener('click', async () => {
-  $('#ai-key-info').textContent = 'Проверяю…';
-  try { const r = await api('ozon/ai-key/test', { method: 'POST', body: JSON.stringify({ key: $('#ai-key').value.trim() }) }); $('#ai-key-info').textContent = (r.ok ? '✓ ' : '✗ ') + r.text; } catch (e) { $('#ai-key-info').textContent = e.message; }
+  $('#ai-key-info').textContent = 'Проверяю (маленький запрос с картинкой)…';
+  try {
+    const r = await api('ozon/ai-key/test', { method: 'POST', body: JSON.stringify({ provider: aiCur(), key: $('#ai-key').value.trim(), folder: $('#ai-folder').value.trim(), model: $('#ai-model').value.trim() }) });
+    $('#ai-key-info').textContent = (r.ok ? '✓ ' : '✗ ') + r.text;
+  } catch (e) { $('#ai-key-info').textContent = e.message; }
 });
-
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.open-ai-key')) return;
   e.preventDefault();

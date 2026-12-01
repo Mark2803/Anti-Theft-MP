@@ -154,14 +154,30 @@
       <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть «Похожие товары» на своих карточках</label>
       <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon (главный способ)</label>
       <label class="check"><input type="checkbox" name="autoShopScan"> Нашли уверенную копию — сразу проверить весь магазин продавца и взять на контроль</label>
-      <label class="check"><input type="checkbox" name="aiJudge"> ИИ-агент: смотрит выдачу поиска по фото и спорные пары (Claude Haiku, работает только с ключом ниже)</label>
-      <div class="row" id="ai-key-row">
-        <label>Ключ ИИ (Claude API)<input type="password" id="ai-key" autocomplete="off" placeholder="sk-ant-…"></label>
-        <button type="button" id="ai-key-save" class="ghost">Сохранить ключ</button>
-        <button type="button" id="ai-key-test" class="ghost">Проверить ключ</button>
-        <button type="button" id="ai-key-del" class="ghost">Удалить ключ</button>
+      <div id="ai-key-row">
+        <label>ИИ для проверки копий (смотрит выдачу поиска по фото и спорные пары)
+          <select name="aiProvider">
+            <option value="none">Без ИИ — только алгоритм</option>
+            <option value="deepseek">DeepSeek — работает из России</option>
+            <option value="yandex">Яндекс AI Studio (Алиса) — работает из России</option>
+            <option value="openai">ChatGPT (OpenAI) — из России не пускает</option>
+            <option value="gemini">Gemini (Google) — из России не пускает</option>
+            <option value="anthropic">Claude (Anthropic) — из России не пускает</option>
+          </select>
+        </label>
+        <div class="row" id="ai-key-fields">
+          <label>Ключ <span id="ai-name"></span><input type="password" id="ai-key" autocomplete="off"></label>
+          <label id="ai-folder-box">ID каталога (folder ID)<input type="text" id="ai-folder" autocomplete="off" placeholder="b1g…"></label>
+          <label>Модель (с картинками)<input type="text" id="ai-model" autocomplete="off"></label>
+        </div>
+        <div class="row" id="ai-key-buttons">
+          <button type="button" id="ai-key-save" class="ghost">Сохранить ключ</button>
+          <button type="button" id="ai-key-test" class="ghost">Проверить</button>
+          <button type="button" id="ai-key-del" class="ghost">Удалить ключ</button>
+        </div>
+        <p class="hint" id="ai-key-info"></p>
+        <p class="hint" id="ai-help"></p>
       </div>
-      <p class="hint" id="ai-key-info">Ключ можно менять в любой момент: новый берётся со следующего прогона (и на сервере, и на компьютере). Показываются только последние 4 знака.</p>
       <label class="check"><input type="checkbox" name="searchByQueries"> Дополнительно искать по поисковым запросам (названиям)</label>
       <p class="hint" id="plan"></p>
       <button class="blue">Сохранить настройки</button>

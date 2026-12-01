@@ -14,11 +14,11 @@ import { pgEnv } from './src/common/pg-env.js';
 import { readJson, update } from './src/common/store.js';
 import { decisionStats, learnModel, modelSummary } from './src/common/learn.js';
 import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
-import { localRepo } from './src/ozon/repo.js';
+import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv } from './src/common/csv.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
-import { testAiKey, AI_MODEL } from './src/common/ai-judge.js';
+import { testVision, PROVIDERS, PROVIDER_IDS } from './src/common/ai-providers.js';
 import { normalizeSettings, DEFAULT_SETTINGS, pagesForDay } from './src/ozon/settings.js';
 
 const cfg = {
@@ -136,9 +136,9 @@ async function ozonState() {
   suspects.sort((a, b) => (a.state === 'removed') - (b.state === 'removed') || order[a.status] - order[b.status] || b.foundAt.localeCompare(a.foundAt) || b.photoPercent - a.photoPercent);
   for (const s of suspects) s.complaint = complaintText(s, cfg.shopName);
   const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
-  const k = (await readJson(FILES.aiKey, {})).key || '';
-  const aiKey = { set: Boolean(k), tail: k ? k.slice(-4) : '', at: (await readJson(FILES.aiKey, {})).at || '', model: AI_MODEL };
-  return { today: mskDate(), version: APP_VERSION, aiKey, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  const keys = await readAiKeys();
+  const ai = { providers: Object.fromEntries(PROVIDER_IDS.map((id) => [id, { ...PROVIDERS[id], set: Boolean(keys[id]?.key), tail: keys[id]?.key ? keys[id].key.slice(-4) : '', folder: keys[id]?.folder || '' }])) };
+  return { today: mskDate(), version: APP_VERSION, ai, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
@@ -257,17 +257,32 @@ const server = http.createServer(async (req, res) => {
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
       }
 
-      // Ключ ИИ (Claude API): Марк вставляет/меняет его в настройках в любой момент; пустой — удалить.
-      // Хранится в data/ozon/ai-key.json (права 600), наружу — только последние 4 знака. Берётся следующим прогоном.
+      // Ключи ИИ: у каждого провайдера свой (DeepSeek, Яндекс, OpenAI, Gemini, Claude). Марк меняет их в любой момент,
+      // пустой ключ — удалить. Файл data/ozon/ai-keys.json (права 600), наружу — только последние 4 знака.
       if (p === '/api/ozon/ai-key' && req.method === 'POST') {
-        const key = String((await readBody(req)).key || '').trim();
-        if (key && !/^sk-ant-[\w-]{20,}$/.test(key)) return fail(res, 400, 'BAD', 'Ключ Claude API начинается с sk-ant-');
-        writeFileSync(FILES.aiKey, JSON.stringify(key ? { key, at: new Date().toISOString() } : {}), { mode: 0o600 });
-        return send(res, 200, { ok: true, set: Boolean(key), tail: key.slice(-4) });
+        const b = await readBody(req);
+        const id = String(b.provider || '');
+        if (!PROVIDER_IDS.includes(id)) return fail(res, 400, 'BAD', 'Неизвестный ИИ');
+        const key = String(b.key || '').trim();
+        const folder = String(b.folder || '').trim();
+        if (key && (key.length < 10 || /\s/.test(key))) return fail(res, 400, 'BAD', 'Похоже, ключ вставлен не целиком');
+        if (folder && !/^[a-z0-9]{10,40}$/i.test(folder)) return fail(res, 400, 'BAD', 'ID каталога Яндекса — латинские буквы и цифры (вида b1g…)');
+        const keys = await readAiKeys();
+        if (key) keys[id] = { key, folder: folder || keys[id]?.folder || '', at: new Date().toISOString() };
+        else if (folder && keys[id]) keys[id].folder = folder;
+        else delete keys[id];
+        writeFileSync(FILES.aiKeys, JSON.stringify(keys), { mode: 0o600 });
+        if (id === 'anthropic' && !key) writeFileSync(FILES.aiKey, '{}', { mode: 0o600 });
+        return send(res, 200, { ok: true, set: Boolean(keys[id]?.key), tail: keys[id]?.key ? keys[id].key.slice(-4) : '' });
       }
+      // «Проверить»: настоящий крошечный запрос с картинкой (ключ из поля, если вписан, иначе сохранённый).
       if (p === '/api/ozon/ai-key/test' && req.method === 'POST') {
-        const typed = String((await readBody(req)).key || '').trim();
-        return send(res, 200, await testAiKey(typed || (await readJson(FILES.aiKey, {})).key || ''));
+        const b = await readBody(req);
+        const id = String(b.provider || '');
+        if (!PROVIDER_IDS.includes(id)) return fail(res, 400, 'BAD', 'Неизвестный ИИ');
+        const saved = (await readAiKeys())[id] || {};
+        const s = normalizeSettings(await readJson(FILES.settings, {}));
+        return send(res, 200, await testVision({ provider: id, key: String(b.key || '').trim() || saved.key || '', folder: String(b.folder || '').trim() || saved.folder || '', model: String(b.model || '').trim() || s.aiModels[id] }));
       }
 
       // Очистить историю прогонов и журнал (находки и магазины не трогаем).

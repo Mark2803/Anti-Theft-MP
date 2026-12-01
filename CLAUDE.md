@@ -80,3 +80,14 @@
 - Ключ ИИ — отдельное поле в настройках (`/api/ozon/ai-key`, файл data/ozon/ai-key.json, права 600, наружу — последние
   4 знака), кнопка «Проверить ключ» (`models.retrieve`, без токенов). Робот на ПК получает ключ с сервера вместе с данными.
 - Рекомендации Ozon в своих карточках («Похожие», «Аналоги», лента) — `client.recommendations`, `recParts` частей.
+
+## Выбор ИИ (01.12.2026, решение Марка: «чтобы я мог выбирать, с каким ИИ прогонять»)
+- `src/common/ai-providers.js` → `makeVision({ provider, key, model, folder })`: один запрос «текст + картинки → JSON»
+  без новых библиотек (fetch): DeepSeek (`deepseek-flash`, api.deepseek.com), Яндекс AI Studio (`gpt://<folder>/qwen3.6-35b-a3b`,
+  `Authorization: Api-Key`, нужен ID каталога), OpenAI (`gpt-5-mini`), Gemini (`gemini-2.5-flash-lite`, inline_data);
+  Claude — через @anthropic-ai/sdk. Из России работают DeepSeek и Яндекс; OpenAI, Gemini и Claude Россию не пускают.
+  GigaChat не подключён: 1 картинка на сообщение и до 10 за разговор.
+- Настройки v7: `aiProvider` ('none' | deepseek | yandex | openai | gemini | anthropic, по умолчанию deepseek), `aiModels`;
+  `aiJudge` теперь = «ИИ выбран». Ключи — `data/ozon/ai-keys.json` (у каждого ИИ свой, права 600, наружу последние 4 знака),
+  `POST /api/ozon/ai-key` { provider, key, folder }, «Проверить» — `POST /api/ozon/ai-key/test` (настоящий запрос с картинкой
+  64×64, причина ошибки по-русски: ключ / страна / деньги / модель / картинки). Робот на ПК получает выбранный ИИ в `bundle().ai`.

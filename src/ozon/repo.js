@@ -8,6 +8,13 @@ import { applyRecheck } from '../common/lifecycle.js';
 import { normalizeSettings } from './settings.js';
 import { DIR, FILES } from './files.js';
 
+// Ключи ИИ по провайдерам (+ перенос старого единственного ключа Claude).
+export async function readAiKeys() {
+  const keys = await readJson(FILES.aiKeys, {});
+  if (!keys.anthropic) { const old = await readJson(FILES.aiKey, {}); if (old.key) keys.anthropic = { key: old.key, at: old.at || '' }; }
+  return keys;
+}
+
 export function localRepo() {
   mkdirSync(DIR, { recursive: true });
   return {
@@ -18,8 +25,12 @@ export function localRepo() {
         suspects: await readJson(FILES.suspects, {}),
         seen: await readJson(FILES.seen, {}),
         sellers: await readJson(FILES.sellers, {}),
-        // Ключ ИИ из настроек «Антивора» — робот на компьютере получает его вместе с данными (вход по ключу робота).
-        aiKey: (await readJson(FILES.aiKey, {})).key || '',
+        // Выбранный ИИ и его ключ — робот на компьютере получает их вместе с данными (вход по ключу робота).
+        ai: await (async () => {
+          const s = normalizeSettings(await readJson(FILES.settings, {}));
+          const k = (await readAiKeys())[s.aiProvider];
+          return s.aiProvider !== 'none' && k?.key ? { provider: s.aiProvider, key: k.key, folder: k.folder || '', model: s.aiModels[s.aiProvider] } : null;
+        })(),
       };
     },
     async saveOriginals(originals) { await update(FILES.originals, {}, (cur) => ({ ...cur, ...originals })); },

@@ -14,7 +14,8 @@ import { mskDate, daysBetween } from '../common/env.js';
 import { imageHashes, bestImageMatch, textSimilarity, titleSimilarity } from '../common/similarity.js';
 import { newSuspect, needsRecheck, sellersSummary, sellerSlug } from '../common/lifecycle.js';
 import { groupOriginals, parseGroups, photoPlan, baseTitle } from '../common/groups.js';
-import { makeAiJudge, makeTileAgent, AI_MODEL } from '../common/ai-judge.js';
+import { makeAiJudge, makeTileAgent } from '../common/ai-judge.js';
+import { PROVIDERS } from '../common/ai-providers.js';
 import { examples, learnedVerdict, learnModel, applyModel, topicSupport } from '../common/learn.js';
 import { compareImages } from '../common/similarity.js';
 import { extractProducts, extractProduct, sellerIdFrom } from './parse.js';
@@ -34,7 +35,7 @@ const AUTO_SHOPS_PER_RUN = 5;    // магазинов с новой увере�
 
 // repo — откуда данные (localRepo / remoteRepo); clientOptions — настройки браузера;
 // lockFile/logFile — свои файлы на этом компьютере; where — подпись в журнале.
-export async function main({ repo = localRepo(), clientOptions = {}, lockFile = FILES.lock, logFile = FILES.log, where = 'сервер', aiKey = process.env.ANTHROPIC_API_KEY || '', makeClient = (o) => new OzonClient(o), makeAgent = makeTileAgent } = {}) {
+export async function main({ repo = localRepo(), clientOptions = {}, lockFile = FILES.lock, logFile = FILES.log, where = 'сервер', aiKey = process.env.ANTHROPIC_API_KEY || '', makeClient = (o) => new OzonClient(o), makeAgent = makeTileAgent, makeJudge = makeAiJudge } = {}) {
   mkdirSync(path.dirname(lockFile), { recursive: true });
   if (scanRunning(lockFile)) { console.log('Прогон уже идёт — второй не запускаю.'); return { error: 'уже идёт' }; }
   writeFileSync(lockFile, String(process.pid));
@@ -82,8 +83,6 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     const suspects = data.suspects || {};
     const seen = data.seen || {};
     const sellersData = data.sellers || {};
-    // Ключ ИИ: из поля «Ключ ИИ» в настройках «Антивора» (меняется в любой момент), иначе — старый способ.
-    if (data.aiKey) aiKey = data.aiKey;
     const { top: topP, deep: deepP } = pagesForDay(settings, new Date());
     const rechecks = Object.values(suspects).filter((x) => needsRecheck(x, new Date())).length;
     est = settings.mySkus.length * (settings.similarBlocks ? 3 : 1) + rechecks
@@ -178,12 +177,16 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     };
 
     // ИИ-помощник для спорных пар (если есть ключ). Без ключа — робот работает только алгоритмом.
-    const ai = settings.aiJudge ? await makeAiJudge({ apiKey: aiKey, maxCalls: settings.aiMaxPerRun, log }) : null;
-    if (ai) log(`ИИ-проверка спорных пар включена (${AI_MODEL}, не больше ${settings.aiMaxPerRun} обращений)`);
+    // Какой ИИ: выбран в настройках («ИИ для проверки»), ключ — с сервера (поле ключа у каждого ИИ).
+    // Старый способ — ключ Claude в config.json компьютера или ANTHROPIC_API_KEY.
+    let aiCfg = settings.aiProvider === 'none' ? null : (data.ai?.key ? data.ai : null);
+    if (!aiCfg && settings.aiProvider === 'anthropic' && aiKey) aiCfg = { provider: 'anthropic', key: aiKey, model: settings.aiModels.anthropic };
+    if (settings.aiProvider !== 'none' && !aiCfg) log(`ИИ выбран (${PROVIDERS[settings.aiProvider]?.name}), но ключ не введён — работаю алгоритмом`);
+    const ai = aiCfg ? await makeJudge({ ai: aiCfg, maxCalls: settings.aiMaxPerRun, log }) : null;
+    if (ai) log(`ИИ-проверка спорных пар включена (${PROVIDERS[aiCfg.provider].name}, ${ai.model}, не больше ${settings.aiMaxPerRun} обращений)`);
     // ИИ-агент по выдаче поиска по фото: одна страница выдачи (до 12 плиток) — один запрос.
-    const agent = settings.aiJudge && settings.photoSearch ? await makeAgent({ apiKey: aiKey, maxCalls: settings.maxPagesPerRun, log }) : null;
-    if (agent) log(`ИИ-агент смотрит выдачу поиска по фото (${agent.model || AI_MODEL}, страница — один запрос)`);
-    else if (settings.aiJudge && !aiKey) log('ИИ-агент включён в настройках, но ключ ИИ не введён — работаю алгоритмом');
+    const agent = aiCfg && settings.photoSearch ? await makeAgent({ ai: aiCfg, maxCalls: settings.maxPagesPerRun, log }) : null;
+    if (agent) log(`ИИ-агент смотрит выдачу поиска по фото (${agent.model}, страница — один запрос)`);
     const askAi = async (pair) => {
       if (!ai || !pair?.mine || !pair?.theirs) return null;
       try {
@@ -552,7 +555,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     if (ai) { const a = ai.stats(); log(`ИИ: обращений ${a.calls}, токенов ${a.inTok} + ${a.outTok}`); }
     if (agent) {
       const a = agent.stats();
-      const t = `ИИ-агент: страниц выдачи ${a.calls}, копий ${stats.agentCopy || 0}, спорных ${stats.agentUnsure || 0}, отсеял ${stats.agentNo || 0}; токенов ${a.inTok} + ${a.outTok} ≈ $${a.usd.toFixed(3)}`;
+      const t = `ИИ-агент: страниц выдачи ${a.calls}, копий ${stats.agentCopy || 0}, спорных ${stats.agentUnsure || 0}, отсеял ${stats.agentNo || 0}; токенов ${a.inTok} + ${a.outTok}${a.usd !== null && a.usd !== undefined ? ` ≈ $${a.usd.toFixed(3)}` : ''} (${a.model})`;
       log(t); notes.push(t);
     }
   } catch (e) {

@@ -1,5 +1,6 @@
 // Настройки робота Ozon по умолчанию. Марк меняет их в интерфейсе «Антивора»,
 // сохранённые лежат в data/ozon/settings.json.
+import { PROVIDER_IDS } from '../common/ai-providers.js';
 
 export const DEFAULT_SETTINGS = {
   // Свои товары-оригиналы (SKU Ozon). Список — из стратегии магазина 24.11.2026.
@@ -32,7 +33,10 @@ export const DEFAULT_SETTINGS = {
   shopSearchPages: 5,   // страниц выдачи на каждое слово внутри магазина
   knownSkus: [],        // «Известные нарушители» — SKU копий, найденные Марком сам: мерка полноты и затравка магазинов
   autoShopScan: true,   // нашли уверенную копию → сразу в этом же прогоне проверить весь магазин продавца
-  aiJudge: true,        // ИИ-агент (Claude Haiku): смотрит плитки выдачи по фото и спорные пары; работает, только если введён «Ключ ИИ»
+  // Какой ИИ смотрит выдачу и спорные пары (решение Марка 01.12.2026: выбирать самому). 'none' — без ИИ.
+  // Ключи — не здесь, а на сервере (data/ozon/ai-keys.json), у каждого ИИ свой.
+  aiProvider: 'deepseek',
+  aiModels: { deepseek: 'deepseek-flash', yandex: 'qwen3.6-35b-a3b', openai: 'gpt-5-mini', gemini: 'gemini-2.5-flash-lite', anthropic: 'claude-haiku-5-5' },
   aiMaxPerRun: 40,      // не больше стольких обращений к ИИ за прогон
   recParts: 4,          // сколько частей рекомендаций в каждой своей карточке смотреть (1–6)
   similarBlocks: true,  // смотреть «Похожие товары» на своих карточках
@@ -52,7 +56,7 @@ const list = (v, max, re) => [...new Set((Array.isArray(v) ? v : String(v || '')
 
 // Проверка и приведение настроек из интерфейса.
 // Версия настроек. v2 (30.11.2026): только поиск по фото — запросы выключаются; новая шкала совпадения фото — порог 60.
-export const SETTINGS_VERSION = 6;
+export const SETTINGS_VERSION = 7;
 
 export function normalizeSettings(input = {}) {
   const d = DEFAULT_SETTINGS;
@@ -92,7 +96,8 @@ export function normalizeSettings(input = {}) {
     shopSearchPages: clampInt(input.shopSearchPages, 1, 10, d.shopSearchPages),
     knownSkus: list((Array.isArray(input.knownSkus) ? input.knownSkus.join(' ') : String(input.knownSkus ?? '')).split(/[^\d]+/), 1000, /^\d{5,12}$/),
     autoShopScan: input.autoShopScan === undefined ? d.autoShopScan : Boolean(input.autoShopScan),
-    aiJudge: input.aiJudge === undefined ? d.aiJudge : Boolean(input.aiJudge),
+    aiProvider: ['none', ...PROVIDER_IDS].includes(input.aiProvider) ? input.aiProvider : d.aiProvider,
+    aiModels: Object.fromEntries(PROVIDER_IDS.map((k) => [k, String(input.aiModels?.[k] || d.aiModels[k]).trim().slice(0, 120) || d.aiModels[k]])),
     aiMaxPerRun: clampInt(input.aiMaxPerRun, 0, 300, d.aiMaxPerRun),
     recParts: clampInt(input.recParts, 0, 6, d.recParts),
     similarBlocks: input.similarBlocks === undefined ? d.similarBlocks : Boolean(input.similarBlocks),
@@ -102,6 +107,7 @@ export function normalizeSettings(input = {}) {
     delayMaxSec: clampInt(input.delayMaxSec, 3, 180, d.delayMaxSec),
     maxPagesPerRun: clampInt(input.maxPagesPerRun, 10, 2000, d.maxPagesPerRun),
   };
+  s.aiJudge = s.aiProvider !== 'none'; // старое имя: «ИИ включён»
   if (s.delayMaxSec < s.delayMinSec) s.delayMaxSec = s.delayMinSec;
   return s;
 }
