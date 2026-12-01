@@ -18,7 +18,7 @@ const pct = (c) => `${Math.round(c * 100)}`;
 
 // client — OzonClient (imageFeed, imageBytes, imagePixels, imageRgb); net — loadSscd(); allMine — свои фото
 // с отпечатками ({ url, h, sku }); mine — свои SKU (в сравнение не идут).
-export async function runSscdCheck({ client, net, links, allMine, mine, pages = 40, log = () => {}, progress = async () => {}, csvFile = '', onRow = null }) {
+export async function runSscdCheck({ client, net, links, allMine, mine, pages = 40, stopAfter = 6, log = () => {}, progress = async () => {}, csvFile = '', onRow = null }) {
   // Отпечатки нейросети для своих фото.
   const own = [];
   for (const [i, m] of allMine.entries()) {
@@ -33,35 +33,43 @@ export async function runSscdCheck({ client, net, links, allMine, mine, pages = 
     const id = imageIdFrom(link);
     if (!id) { log(`  ссылка ${k + 1}: нет image_id — пропускаю (${String(link).slice(0, 80)})`); continue; }
     await progress(`Нейросеть: выдача по ссылке ${k + 1} из ${links.length}`);
-    log(`  ссылка ${k + 1}: листаю выдачу (до ${pages} стр., пауза между страницами как обычно — это несколько минут)…`);
-    const items = await client.imageFeed(id, pages, {
-      onPage: async (more, p) => { log(`    стр. ${p}: товаров ${more.length}`); await progress(`Нейросеть: выдача, стр. ${p}`); return true; },
-    }) || [];
-    log(`  ссылка ${k + 1}: в выдаче ${items.length} товаров — сверяю обложки (алгоритм и нейросеть)…`);
-    let n = 0;
-    for (const x of items) {
-      if (mine.has(x.sku) || !x.images?.[0]) continue;
-      if (++n % 12 === 1) await progress(`Нейросеть: ссылка ${k + 1}, товар ${n} из ${items.length}`);
-      if (n % 48 === 0) log(`    сверено ${n} из ${items.length}`);
+    // Страница за страницей: плитки страницы сразу сверяются, похожие сразу открываются. Листание
+    // останавливается после stopAfter страниц подряд без единой копии/спорной (дальше у Ozon — чужие товары).
+    log(`  ссылка ${k + 1}: листаю выдачу и сверяю каждую страницу (до ${pages} стр., стоп после ${stopAfter} стр. подряд без похожих)`);
+    let n = 0; let skipped = 0;
+    const checkTile = async (x) => {
+      if (mine.has(x.sku) || !x.images?.[0]) { skipped++; return false; }
+      n++;
       const url = x.images[0];
       let bytes;
-      try { bytes = await client.imageBytes(url); } catch (e) { if (e instanceof BlockedError) throw e; continue; }
+      try { bytes = await client.imageBytes(url); } catch (e) { if (e instanceof BlockedError) throw e; return false; }
       const m = bestImageMatch(allMine, [{ url, h: imageHashes(await client.imagePixels(bytes)) }]);
       const e = await net.embed(await client.imageRgb(bytes, net.size));
       let best = { c: -1, sku: '' };
       for (const o of own) { const c = cosine(o.e, e); if (c > best.c) best = { c, sku: o.sku, url: o.url }; }
-      rows.push({
+      const r = {
         link: k + 1, page: x.page || 0, rank: x.rank || 0, sku: x.sku, title: x.title || '',
         href: x.path ? `https://www.ozon.ru${x.path}` : `https://www.ozon.ru/product/${x.sku}/`,
         algo: m?.verdict || 'no', algoPct: m?.percent ?? 0, algoMine: m?.mine ? allMine.find((a) => a.url === m.mine)?.sku || '' : '',
         cos: best.c, net: band(best.c), netMine: best.sku, item: x,
-      });
-      const r = rows.at(-1);
-      log(`    ${r.sku}: нейросеть ${pct(r.cos)} % → ${NAMES[r.net]}; алгоритм ${NAMES[r.algo]} ${r.algoPct} %  «${r.title.slice(0, 40)}»`);
-      // Похожую карточку открываем сразу (раньше — только после сверки всей выдачи, и ★ не было видно 10 минут).
+      };
+      rows.push(r);
+      const hit = r.net !== 'no' || r.algo !== 'no';
+      if (hit) log(`    ${r.sku}: нейросеть ${pct(r.cos)} % → ${NAMES[r.net]}; алгоритм ${NAMES[r.algo]} ${r.algoPct} %  «${r.title.slice(0, 40)}»`);
       if (onRow) await onRow(r);
-    }
-    log(`  ссылка ${k + 1}: сверено ${n} (своих и без фото пропущено ${items.length - n})`);
+      return hit;
+    };
+    const items = await client.imageFeed(id, pages, {
+      stopAfter,
+      onPage: async (more, p) => {
+        await progress(`Нейросеть: выдача, стр. ${p}`);
+        let hits = 0; let own0 = skipped;
+        for (const x of more) if (await checkTile(x)) hits++;
+        log(`    стр. ${p}: товаров ${more.length}, похожих ${hits}${skipped > own0 ? `, своих пропущено ${skipped - own0}` : ''}${hits ? '' : ' — чужие товары'}`);
+        return hits > 0;
+      },
+    }) || [];
+    log(`  ссылка ${k + 1}: просмотрено ${items.length}, сверено ${n}, своих и без фото пропущено ${skipped}`);
   }
   return summarize(rows, { log, csvFile });
 }

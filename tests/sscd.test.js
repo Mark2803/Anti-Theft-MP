@@ -64,14 +64,16 @@ test('проверка нейросети: сводка и расхождени�
     async imageBytes(url) { return Buffer.from(String(val(url))); },
     async imagePixels(b) { return px(Number(String(b))); },
     async imageRgb(b) { return Number(String(b)); },
-    async imageFeed(id) {
+    async imageFeed(id, pages, opts) {
       assert.equal(id, 'aaxbb');
-      return [
+      const items = [
         { sku: '111', title: 'своя', images: ['https://x/1.jpg'], page: 1, rank: 1 },
         { sku: '201', title: 'копия', images: ['https://x/1.jpg'], page: 1, rank: 2 },
         { sku: '202', title: 'только сеть', images: ['https://x/2.jpg'], page: 2, rank: 13 },
         { sku: '203', title: 'чужое', images: ['https://x/9.jpg'], page: 3, rank: 25, path: '/product/x-203/' },
       ];
+      await opts.onPage(items, 1);
+      return items;
     },
   };
   // Сеть: 1 и 2 — одно направление (копия), 9 — перпендикулярно.

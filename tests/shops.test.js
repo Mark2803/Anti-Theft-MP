@@ -301,7 +301,7 @@ test('нейросеть по ссылке Марка: каждая плитка
   assert.ok(!r.error, r.error);
   const log = readFileSync(path.join(dir, 'log.txt'), 'utf8');
   assert.match(log, /2000002: нейросеть 100 % → копия/);
-  assert.match(log, /3000001: нейросеть 0 % → нет/);
+  assert.match(log, /стр\. 1: товаров 4, похожих 2, своих пропущено 1/);
   assert.ok(data.suspects['2000001'] && data.suspects['2000002'], 'обе копии записаны в список');
   assert.equal(data.suspects['2000002'].seller, 'Вор');
   assert.match(data.suspects['2000002'].how, /нейросеть|фото/);

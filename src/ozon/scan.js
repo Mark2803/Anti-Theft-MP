@@ -460,7 +460,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         const net = await loadNet({ dir, log });
         let already = 0; const found0 = stats.found;
         const res = await runSscdCheck({
-          client, net, links: settings.checkLinks, allMine, mine, pages: settings.checkPages, log, progress,
+          client, net, links: settings.checkLinks, allMine, mine, pages: settings.checkPages, stopAfter: settings.photoStopEmpty, log, progress,
           csvFile: path.join(path.dirname(logFile), `sscd-check-${mskDate(new Date())}.csv`),
           // Похожая плитка — сразу открыть карточку и записать в список (★ в журнале).
           onRow: async (r) => {
