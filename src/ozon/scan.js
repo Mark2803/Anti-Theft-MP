@@ -24,6 +24,8 @@ import { OzonClient, BlockedError } from './client.js';
 import { DIR, FILES, scanRunning } from './files.js';
 import { APP_VERSION } from '../common/version.js';
 import { localRepo } from './repo.js';
+import { loadSscd } from '../common/sscd.js';
+import { runSscdCheck } from './check-sscd.js';
 
 // Метка товаров, найденных поиском внутри магазина с копиями (их открываем всегда).
 export const SHOP_SEARCH = 'магазин (поиск)';
@@ -35,7 +37,7 @@ const AUTO_SHOPS_PER_RUN = 5;    // магазинов с новой увере�
 
 // repo — откуда данные (localRepo / remoteRepo); clientOptions — настройки браузера;
 // lockFile/logFile — свои файлы на этом компьютере; where — подпись в журнале.
-export async function main({ repo = localRepo(), clientOptions = {}, lockFile = FILES.lock, logFile = FILES.log, where = 'сервер', aiKey = process.env.ANTHROPIC_API_KEY || '', makeClient = (o) => new OzonClient(o), makeAgent = makeTileAgent, makeJudge = makeAiJudge } = {}) {
+export async function main({ repo = localRepo(), clientOptions = {}, lockFile = FILES.lock, logFile = FILES.log, where = 'сервер', aiKey = process.env.ANTHROPIC_API_KEY || '', makeClient = (o) => new OzonClient(o), makeAgent = makeTileAgent, makeJudge = makeAiJudge, modelDir = '', loadNet = loadSscd } = {}) {
   mkdirSync(path.dirname(lockFile), { recursive: true });
   if (scanRunning(lockFile)) { console.log('Прогон уже идёт — второй не запускаю.'); return { error: 'уже идёт' }; }
   writeFileSync(lockFile, String(process.pid));
@@ -149,6 +151,28 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     await repo.saveOriginals(fresh);
     log(`Групп своих товаров: ${groups.length} (из ${origList.length} карточек)${groups.filter((g) => g.skus.length > 1).map((g) => `; «${g.title.slice(0, 40)}»: ${g.skus.join(', ')}`).join('')}`);
     const allMine = origList.flatMap((o) => o.images.map((i) => ({ ...i, sku: o.sku })));
+
+    // Проверочный режим: нейросеть SSCD против нынешней сверки на выдачах по ссылкам Марка.
+    // Находки не меняет — только цифры в журнал, заметку прогона и таблицу рядом с журналом.
+    if (settings.sscdCheck && settings.checkLinks.length) {
+      setStage(1, 'Проверка нейросети', settings.checkLinks.length);
+      log(`Проверка нейросети: ссылок ${settings.checkLinks.length}, до ${settings.photoResultPages} стр. каждая`);
+      try {
+        const dir = modelDir || path.join(path.dirname(logFile), 'models');
+        const net = await loadNet({ dir, log });
+        const res = await runSscdCheck({
+          client, net, links: settings.checkLinks, allMine, mine, pages: settings.photoResultPages, log, progress,
+          csvFile: path.join(path.dirname(logFile), `sscd-check-${mskDate(new Date())}.csv`),
+        });
+        notes.push(res.note);
+        stats.sscd = { rows: res.rows, algo: res.algo, net: res.net, onlyNet: res.onlyNet, onlyAlgo: res.onlyAlgo };
+      } catch (e) {
+        if (e instanceof BlockedError) throw e;
+        notes.push(`Проверка нейросети не удалась: ${e.message}`);
+        log(`! Проверка нейросети не удалась: ${e.message}`);
+      }
+      await progress(undefined, true);
+    }
 
     // Лучшее совпадение карточки с каждым своим оригиналом: сначала по вердикту сверки, затем по проценту.
     const RANK = { copy: 2, maybe: 1, no: 0 };

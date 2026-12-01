@@ -297,9 +297,10 @@ const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'm
 function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;
-  for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'knownSkus', 'groups']) f.elements[k].value = (s[k] || []).join('\n');
+  for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'knownSkus', 'groups', 'checkLinks']) f.elements[k].value = (s[k] || []).join('\n');
   for (const k of NUM_SETTINGS) f.elements[k].value = s[k];
   f.elements.autoShopScan.checked = s.autoShopScan;
+  f.elements.sscdCheck.checked = s.sscdCheck;
   f.elements.aiProvider.value = s.aiProvider;
   aiModels = { ...s.aiModels };
   f.elements.searchByQueries.checked = s.searchByQueries;
@@ -447,9 +448,10 @@ $('#resetAll').addEventListener('click', async () => {
 $('#settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget; const body = {};
-  for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'knownSkus', 'groups']) body[k] = f.elements[k].value.split('\n');
+  for (const k of ['mySkus', 'mySellers', 'queries', 'shopQueries', 'knownSkus', 'groups', 'checkLinks']) body[k] = f.elements[k].value.split('\n');
   for (const k of NUM_SETTINGS) body[k] = Number(f.elements[k].value);
   body.autoShopScan = f.elements.autoShopScan.checked;
+  body.sscdCheck = f.elements.sscdCheck.checked;
   body.aiProvider = f.elements.aiProvider.value;
   body.aiModels = aiModels;
   body.searchByQueries = f.elements.searchByQueries.checked;

@@ -9,7 +9,7 @@ const tiles = (from, n) => ({ widgetStates: { 'tileGridDesktop-1': JSON.stringif
 test('поиск по фото: глубокая выдача по 12, стоп после страниц подряд без похожих', async () => {
   const asked = [];
   const fake = {
-    pages: 0, log() {}, async pace() {}, async toJpeg(b) { return b; },
+    pages: 0, log() {}, async pace() {}, async toJpeg(b) { return b; }, imageFeed: OzonClient.prototype.imageFeed,
     page: { async evaluate() { return { status: 200, text: '{"imageId":"aaxbb"}' }; } },
     async pageJson(p) { asked.push(p); const n = Number((p.match(/page=(\d+)/) || [0, 1])[1]); return n <= 30 ? tiles(1000000 + n * 100, 12) : { widgetStates: {} }; },
   };

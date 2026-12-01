@@ -317,6 +317,24 @@ export class OzonClient {
 
   async imagePixels(bytes) { return pagePixels(this.imgPage, bytes); }
 
+  // Картинка → квадрат size×size в цвете (RGB, по 3 байта на точку) — вход нейросети SSCD.
+  async imageRgb(bytes, size = 288) {
+    const b64 = await this.imgPage.evaluate(async ([src, n]) => {
+      const bin = Uint8Array.from(atob(src), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bin]));
+      const c = new OffscreenCanvas(n, n);
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.fillStyle = '#fff'; x.fillRect(0, 0, n, n);
+      x.drawImage(bmp, 0, 0, n, n);
+      const d = x.getImageData(0, 0, n, n).data;
+      const out = new Uint8Array(n * n * 3);
+      for (let i = 0; i < n * n; i++) { out[i * 3] = d[i * 4]; out[i * 3 + 1] = d[i * 4 + 1]; out[i * 3 + 2] = d[i * 4 + 2]; }
+      let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+      return btoa(s);
+    }, [Buffer.from(bytes).toString('base64'), size]);
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+
   // Перевести любую картинку (webp/png/jpg с CDN Ozon) в обычный JPEG — его поиск по фото примет точно.
   async toJpeg(bytes) {
     const b64 = await this.imgPage.evaluate(async (src) => {
@@ -405,9 +423,14 @@ export class OzonClient {
     let id = '';
     try { id = JSON.parse(r.text).imageId || ''; } catch { /* не JSON */ }
     if (!id) { this.log(`  поиск по фото: Ozon не принял фото (${r.status}: ${String(r.text).slice(0, 120)})`); return null; }
-    // Выдача «как на сайте» (01.12.2026): /search-by-image?image_id=… — по 12 товаров на страницу и
-    // глубокая лента (у Марка по обложке 40 страниц, копии встречаются до 33-й). Старый адрес
-    // /search/?image_id=… даёт по 8 — запасной.
+    return this.imageFeed(id, resultPages, opts);
+  }
+
+  // Выдача поиска по фото по номеру картинки (image_id — из загрузки фото или из ссылки Марка).
+  // Выдача «как на сайте» (01.12.2026): /search-by-image?image_id=… — по 12 товаров на страницу и
+  // глубокая лента (у Марка по обложке 40 страниц, копии встречаются до 33-й). Старый адрес
+  // /search/?image_id=… даёт по 8 — запасной.
+  async imageFeed(id, resultPages, opts = {}) {
     const products = [];
     const seen = new Set();
     let base = `/search-by-image?image_id=${id}`;

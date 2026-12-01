@@ -56,6 +56,7 @@ Remove-Item -Recurse -Force $tmp, $zip
 # --- 3. Библиотеки ---
 Step '3/5 Библиотеки'
 $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'   # браузер — ваш Chrome, отдельно не скачиваем
+$env:ONNXRUNTIME_NODE_INSTALL = 'skip'       # нейросеть проверки: без лишних файлов для видеокарт
 Push-Location $App
 & $Npm install --omit=dev --no-audit --no-fund
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'npm install не прошёл' }

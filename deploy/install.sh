@@ -21,7 +21,8 @@ fi
 cd "$APP"
 
 step "2/7 Библиотеки (Playwright)"
-$R npm install --omit=dev --no-audit --no-fund
+# onnxruntime-node (нейросеть для проверки на ПК): на сервере без дополнительных файлов CUDA (~280 МБ).
+$R ONNXRUNTIME_NODE_INSTALL=skip npm install --omit=dev --no-audit --no-fund
 
 step "3/7 Браузер для робота"
 # apt с ограничением по времени: зеркало ru.archive.ubuntu.com иногда «висит» на «Waiting for headers»
