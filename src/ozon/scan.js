@@ -293,22 +293,6 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
       if (hits) log(`  магазин «${name}»: поиск внутри магазина добавил ${hits} товаров`);
       return count;
     };
-    // Магазины нарушителей, «на контроле» и «под подозрением» (идея Марка 28.11 и 30.11.2026, исправлено 01.12.2026):
-    // копии продаёт небольшое число магазинов. Нарушитель и «на контроле» — целиком раз в неделю;
-    // магазин, где пока есть только непроверенные находки, — один раз (не больше SUSPECT_SHOPS_PER_RUN за прогон).
-    const allShops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.due && !mySlugs.includes(x.slug));
-    const shops = [...allShops.filter((x) => x.thief || x.watch), ...allShops.filter((x) => !x.thief && !x.watch).slice(0, SUSPECT_SHOPS_PER_RUN)];
-    setStage(3, 'Магазины нарушителей', shops.length);
-    est += shops.length * 3;
-    const scannedShops = new Set();
-    for (const [k, shop] of shops.entries()) {
-      stage.done = k;
-      const count = await scanShop(shop.slug, shop.name, add);
-      scannedShops.add(shop.slug);
-      log(`Магазин ${shop.thief ? 'нарушителя' : shop.watch ? 'на контроле' : 'под подозрением'} «${shop.name}»: товаров ${count}`);
-      await repo.saveSeller(shop.slug, { name: shop.name, lastScan: mskDate(now), scanned: count, rescan: false });
-    }
-
     // --- 4. Отсев и подробная проверка (определено заранее: находки поиска по фото проверяются сразу после каждого фото) ---
     const today = mskDate(now);
     const origTitles = origList.map((o) => baseTitle(o.title));
@@ -437,7 +421,7 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
     // Главный способ — поиск по фото. По одной группе своих товаров: обложка — каждый прогон,
     // остальные фото — по очереди (photoExtraPerRun за прогон).
     const photoJobs = settings.photoSearch ? photoPlan(groups, settings, now) : [];
-    setStage(4, 'Поиск похожих по фото', photoJobs.length);
+    setStage(3, 'Поиск похожих по фото', photoJobs.length);
     let photoOk = true;
     for (const [k, job] of photoJobs.entries()) {
       if (!photoOk) break;
@@ -490,11 +474,28 @@ export async function main({ repo = localRepo(), clientOptions = {}, lockFile = 
         log(`Поиск по фото (${label}): ${found.length} товаров, страниц ${found.at(-1)?.page || 0}; похоже на копию по плитке: ${pageCopies}, спорных: ${pageMaybe}${agent ? ' (решал ИИ-агент)' : ''}`);
         // Сразу проверяем находки этого фото (раньше — только после всех фото, и часами в списке был 0).
         const now4 = [...new Set(found.map((x) => x.sku))].map((sku) => cands.get(sku)).filter((c) => c && !done.has(c.sku) && notSeen(c)).sort((a, b) => a.rank - b.rank);
-        if (now4.length) { await runList(now4, `Проверка находок по фото (${label})`); setStage(4, 'Поиск похожих по фото', photoJobs.length); stage.done = k; }
+        if (now4.length) { await runList(now4, `Проверка находок по фото (${label})`); setStage(3, 'Поиск похожих по фото', photoJobs.length); stage.done = k; }
       } catch (e) {
         if (e instanceof BlockedError) throw e;
         photoOk = false; notes.push(`Поиск по фото: ${e.message}`); log(`! Поиск по фото: ${e.message}`);
       }
+    }
+
+    // Порядок (01.12.2026): сначала поиск по фото (главный способ, находки проверяются сразу), потом магазины.
+    // Магазины нарушителей, «на контроле» и «под подозрением» (идея Марка 28.11 и 30.11.2026, исправлено 01.12.2026):
+    // копии продаёт небольшое число магазинов. Нарушитель и «на контроле» — целиком раз в неделю;
+    // магазин, где пока есть только непроверенные находки, — один раз (не больше SUSPECT_SHOPS_PER_RUN за прогон).
+    const allShops = sellersSummary(Object.values(suspects), sellersData, now).filter((x) => x.due && !mySlugs.includes(x.slug));
+    const shops = [...allShops.filter((x) => x.thief || x.watch), ...allShops.filter((x) => !x.thief && !x.watch).slice(0, SUSPECT_SHOPS_PER_RUN)];
+    setStage(4, 'Магазины нарушителей', shops.length);
+    est += shops.length * 3;
+    const scannedShops = new Set();
+    for (const [k, shop] of shops.entries()) {
+      stage.done = k;
+      const count = await scanShop(shop.slug, shop.name, add);
+      scannedShops.add(shop.slug);
+      log(`Магазин ${shop.thief ? 'нарушителя' : shop.watch ? 'на контроле' : 'под подозрением'} «${shop.name}»: товаров ${count}`);
+      await repo.saveSeller(shop.slug, { name: shop.name, lastScan: mskDate(now), scanned: count, rescan: false });
     }
 
     for (const x of similarPool.values()) add(x, 'похожие');
