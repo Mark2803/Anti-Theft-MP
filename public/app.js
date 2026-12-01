@@ -83,7 +83,7 @@ function render() {
   if (q.length) info += `<p class="hint">По вашим отметкам: ${q.map((m) => `«${esc(m.how)}» — копий ${m.yes}, не копий ${m.no}${m.open ? `, ждут ${m.open}` : ''}`).join('; ')}. Робот запоминает ваши решения: такое же фото, отмеченное «не копия», больше не предлагает, а фото подтверждённой копии узнаёт у других SKU.</p>`;
   // Ключ ИИ не введён — заметная подсказка, где его вставить.
   const aiSel = state.settings?.aiProvider;
-  if (state.ai && aiSel && aiSel !== 'none' && !state.ai.providers[aiSel]?.set) info = `<p class="err">Выбран ИИ «${esc(state.ai.providers[aiSel].name)}», но его ключ не введён — робот работает без ИИ. Внизу страницы: «Настройки робота» → «ИИ для проверки копий» → ключ → «Сохранить ключ» → «Проверить». <a href="#ai-key-row" class="open-ai-key">Открыть</a></p>${info}`;
+  if (state.ai && aiSel && aiSel !== 'none' && !state.ai.providers[aiSel]?.set) info = `<p class="err">Выбран ИИ «${esc(state.ai.providers[aiSel].name)}», но его ключ не введён — робот работает без ИИ. Вставьте ключ: <a href="#ai-key-row" class="open-ai-key">открыть поле ключа</a> или выберите там другой ИИ.</p>${info}`;
   // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
   if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
   else if (last && last.where === 'компьютер' && last.version !== state.version) info = `<p class="err">Последний прогон сделала старая версия робота на компьютере${last.version ? ` (${esc(last.version)})` : ''}. Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
@@ -564,11 +564,22 @@ function showAi() {
   $('#ai-folder').value = p.folder || '';
   $('#ai-model').value = aiModels[id] || p.model;
 }
-$('#settings').elements.aiProvider.addEventListener('change', () => { $('#ai-key-info').textContent = 'Выбор ИИ сохранится кнопкой «Сохранить настройки».'; showAi(); });
+// Выбор ИИ сохраняется сразу (раньше — только кнопкой «Сохранить настройки», и красная надпись вверху
+// говорила про старый выбор — замечание Марка 01.12.2026).
+async function saveAiChoice(id) {
+  const body = { ...state.settings, aiProvider: id, aiModels };
+  const r = await api('ozon/settings', { method: 'PUT', body: JSON.stringify(body) });
+  state.settings = r.settings;
+}
+$('#settings').elements.aiProvider.addEventListener('change', async () => {
+  const id = aiCur(); showAi();
+  try { await saveAiChoice(id); toast(id === 'none' ? 'Робот будет работать без ИИ' : `ИИ выбран: ${state.ai.providers[id].name}`); await load(); } catch (e) { $('#ai-key-info').textContent = e.message; }
+});
 $('#ai-model').addEventListener('input', () => { aiModels[aiCur()] = $('#ai-model').value.trim(); $('#settings').dataset.dirty = '1'; });
 async function aiKeyCall(key, okText) {
   try {
     await api('ozon/ai-key', { method: 'POST', body: JSON.stringify({ provider: aiCur(), key, folder: $('#ai-folder').value.trim() }) });
+    if (key && state.settings.aiProvider !== aiCur()) await saveAiChoice(aiCur());
     $('#ai-key').value = ''; toast(okText); await load();
   } catch (e) { $('#ai-key-info').textContent = e.message; }
 }
@@ -584,5 +595,5 @@ $('#ai-key-test').addEventListener('click', async () => {
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.open-ai-key')) return;
   e.preventDefault();
-  const row = $('#ai-key-row'); row.closest('details').open = true; row.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#ai-key').focus();
+  const row = $('#ai-key-row'); row.closest('details').open = true; $('#settings').elements.aiProvider.value = state.settings.aiProvider; showAi(); row.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#ai-key').focus();
 });
