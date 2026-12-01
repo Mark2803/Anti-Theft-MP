@@ -23,41 +23,51 @@ cd "$APP"
 step "2/7 Библиотеки (Playwright)"
 $R npm install --omit=dev --no-audit --no-fund
 
-step "3/7 Браузер Chromium для робота"
-# Системные библиотеки для Chromium (нужен root), затем сам браузер — для пользователя сайта.
-# Список пакетов берём у Playwright, а ставим сами: если какое-то стороннее хранилище
-# (например, пакеты PHP) временно отдаёт битый список, «apt-get update» падает,
-# и стандартный установщик Playwright останавливается целиком. Нам это хранилище не нужно.
-DRY=$(npx --yes playwright install-deps --dry-run chromium 2>&1 || true)
-PKGS=$(printf '%s\n' "$DRY" | grep -o 'apt-get install -y --no-install-recommends [^"]*' | head -1 | sed 's/apt-get install -y --no-install-recommends //' || true)
-if [ -z "$PKGS" ]; then
-  echo "Playwright не выдал список библиотек (ответ: $(printf '%s' "$DRY" | head -c 300))"
-  echo "Беру готовый список для Ubuntu 24.04."
-  PKGS="libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 fonts-noto-color-emoji fonts-liberation fonts-freefont-ttf libfontconfig1 libfreetype6 xfonts-cyrillic"
-fi
-echo "Ставлю библиотеки: $PKGS"
-apt-get update || echo "(часть хранилищ не обновилась — продолжаю, нужные пакеты есть в основных хранилищах Ubuntu)"
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PKGS
-
-# Сам браузер. Хранилище Playwright (cdn.playwright.dev) с этого сервера не открывается,
-# поэтому сначала ставим обычный Google Chrome из хранилища Google, и только если не вышло —
-# пробуем скачать Chromium от Playwright.
+step "3/7 Браузер для робота"
+# apt с ограничением по времени: зеркало ru.archive.ubuntu.com иногда «висит» на «Waiting for headers»
+# (01.12.2026), и вся установка останавливалась. Ждём не дольше 20 с на запрос, одна повторная попытка.
+APT_OPTS="-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1"
 CHROME_BIN=""
-if command -v google-chrome-stable >/dev/null; then
-  CHROME_BIN=$(command -v google-chrome-stable)
-  echo "Google Chrome уже установлен: $($CHROME_BIN --version)"
+# Робот работает с компьютера Марка (RUN_MODE=pc) — браузер на сервере не нужен, apt не трогаем.
+# Поставить всё равно: FORCE_BROWSER=1 bash deploy/install.sh
+if [ -f .env ] && grep -q '^RUN_MODE=pc' .env && [ "${FORCE_BROWSER:-0}" != "1" ]; then
+  echo "Робот работает с компьютера — браузер и системные библиотеки на сервере не нужны, пропускаю (apt не запускается)."
+  CHROME_BIN=$(command -v google-chrome-stable || true)
 else
-  echo "Скачиваю Google Chrome с dl.google.com…"
-  if curl -fL --connect-timeout 20 --max-time 600 -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb && CHROME_BIN=$(command -v google-chrome-stable || true)
-    rm -f /tmp/google-chrome.deb
+  # Системные библиотеки для Chromium (нужен root), затем сам браузер — для пользователя сайта.
+  # Список пакетов берём у Playwright, а ставим сами: если какое-то стороннее хранилище
+  # (например, пакеты PHP) временно отдаёт битый список, «apt-get update» падает,
+  # и стандартный установщик Playwright останавливается целиком. Нам это хранилище не нужно.
+  DRY=$(timeout 60 npx --yes playwright install-deps --dry-run chromium 2>&1 || true)
+  PKGS=$(printf '%s\n' "$DRY" | grep -o 'apt-get install -y --no-install-recommends [^"]*' | head -1 | sed 's/apt-get install -y --no-install-recommends //' || true)
+  if [ -z "$PKGS" ]; then
+    echo "Playwright не выдал список библиотек (ответ: $(printf '%s' "$DRY" | head -c 300))"
+    echo "Беру готовый список для Ubuntu 24.04."
+    PKGS="libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 fonts-noto-color-emoji fonts-liberation fonts-freefont-ttf libfontconfig1 libfreetype6 xfonts-cyrillic"
   fi
-fi
-if [ -n "$CHROME_BIN" ]; then
-  echo "Робот будет работать через $($CHROME_BIN --version)"
-else
-  echo "Google Chrome поставить не удалось — пробую Chromium от Playwright…"
-  $R npx --yes playwright install chromium
+  echo "Ставлю библиотеки: $PKGS"
+  timeout 180 apt-get $APT_OPTS update || echo "(хранилища Ubuntu не ответили за 3 минуты — продолжаю без обновления списка)"
+  timeout 600 env DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y --no-install-recommends $PKGS || echo "! Библиотеки для браузера не поставились (зеркало не отвечает?) — продолжаю установку кода. Как сменить зеркало — README, раздел «Установка зависла на apt»."
+
+  # Сам браузер. Хранилище Playwright (cdn.playwright.dev) с этого сервера не открывается,
+  # поэтому сначала ставим обычный Google Chrome из хранилища Google, и только если не вышло —
+  # пробуем скачать Chromium от Playwright.
+  if command -v google-chrome-stable >/dev/null; then
+    CHROME_BIN=$(command -v google-chrome-stable)
+    echo "Google Chrome уже установлен: $($CHROME_BIN --version)"
+  else
+    echo "Скачиваю Google Chrome с dl.google.com…"
+    if curl -fL --connect-timeout 20 --max-time 600 -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; then
+      timeout 600 env DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y /tmp/google-chrome.deb && CHROME_BIN=$(command -v google-chrome-stable || true)
+      rm -f /tmp/google-chrome.deb
+    fi
+  fi
+  if [ -n "$CHROME_BIN" ]; then
+    echo "Робот будет работать через $($CHROME_BIN --version)"
+  else
+    echo "Google Chrome поставить не удалось — пробую Chromium от Playwright…"
+    timeout 600 $R npx --yes playwright install chromium || echo "! Chromium не скачался — робот на сервере работать не сможет (на компьютере это не мешает)."
+  fi
 fi
 
 step "4/7 Настройки .env"

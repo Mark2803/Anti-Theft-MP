@@ -163,3 +163,16 @@ npm run dev     # http://127.0.0.1:3420/ без входа, только для 
 - `src/wb/` — Wildberries (следующий этап).
 - `server.js` — страница и API, вход по токену из «Менеджмента»; `public/` — интерфейс.
 - `data/ozon/` (не в git) — `suspects.json` (найденные копии и история), `originals.json`, `seen.json`, `settings.json`, `runs.json`, `last-run.log`.
+
+## Установка зависла на apt («Waiting for headers»)
+
+С 01.12.2026 `deploy/install.sh` при `RUN_MODE=pc` (робот работает с компьютера) apt вообще не запускает: браузер
+на сервере не нужен. Если браузер всё же нужен (`FORCE_BROWSER=1 bash deploy/install.sh`), apt ждёт не дольше
+20 с на запрос и 3 минут на обновление списка, при сбое установка кода продолжается.
+
+Если зеркало `ru.archive.ubuntu.com` не отвечает, а пакеты нужны, смените зеркало на основное:
+
+```bash
+sed -i 's#http://ru.archive.ubuntu.com#http://archive.ubuntu.com#g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null
+apt-get update
+```
