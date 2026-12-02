@@ -82,3 +82,17 @@ test('имена файлов идут по порядку', () => {
   assert.equal(skuTxtName('all', '2026-12-02', 1), 'antivor-ozon-sku-all-2026-12-02-1.txt');
   assert.equal(skuTxtName('all', '2026-12-02', 2), 'antivor-ozon-sku-all-2026-12-02-2.txt');
 });
+
+test('wbNms: артикулы находок ВБ без приставки wb, без повторов и без SKU Ozon', async () => {
+  const { wbNms } = await import('../src/common/sku-txt.js');
+  const list = [
+    { sku: 'wb123456789', mp: 'wb', nm: '123456789' },
+    { sku: '987654321' },
+    { sku: 'wb123456789', mp: 'wb', nm: '123456789' },
+    { sku: 'wb55555', mp: 'wb' },
+    { sku: 'wbмусор', mp: 'wb' },
+  ];
+  assert.deepEqual(wbNms(list), ['123456789', '55555']);
+  assert.equal(skuTxtName('all', '2026-12-02', 1, 'wb'), 'antivor-wb-sku-all-2026-12-02-1.txt');
+  assert.equal(skuTxtName('all', '2026-12-02', 1), 'antivor-ozon-sku-all-2026-12-02-1.txt');
+});

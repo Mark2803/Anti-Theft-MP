@@ -16,7 +16,7 @@ import { decisionStats, learnModel, modelSummary } from './src/common/learn.js';
 import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
-import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName } from './src/common/sku-txt.js';
+import { SKU_TXT_LIMIT, ozonSkus, wbNms, packSkus, skuTxtName } from './src/common/sku-txt.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
 import { testVision, PROVIDERS, PROVIDER_IDS } from './src/common/ai-providers.js';
@@ -372,15 +372,17 @@ const server = http.createServer(async (req, res) => {
       // Без part — список файлов (JSON), с part=N — сам N-й файл.
       if (p === '/api/ozon/export-sku' && req.method === 'GET') {
         const st = url.searchParams.get('view') || 'all';
-        const files = packSkus(ozonSkus(exportList(await readJson(FILES.suspects, {}), st)));
+        const mp = url.searchParams.get('mp') === 'wb' ? 'wb' : 'ozon'; // ВБ — артикулы находок ВБ (02.12.2026)
+        const list = exportList(await readJson(FILES.suspects, {}), st);
+        const files = packSkus(mp === 'wb' ? wbNms(list) : ozonSkus(list));
         const day = mskDate();
         const part = url.searchParams.get('part');
         if (part === null) {
-          return send(res, 200, { limit: SKU_TXT_LIMIT, files: files.map((t, i) => ({ name: skuTxtName(st, day, i + 1), chars: t.length, count: t.split(' ').length })) });
+          return send(res, 200, { limit: SKU_TXT_LIMIT, files: files.map((t, i) => ({ name: skuTxtName(st, day, i + 1, mp), chars: t.length, count: t.split(' ').length })) });
         }
         const n = Number(part);
         if (!Number.isInteger(n) || n < 1 || n > files.length) return fail(res, 404, 'NOT_FOUND', 'Нет такого файла');
-        return send(res, 200, files[n - 1], 'text/plain; charset=utf-8', { 'Content-Disposition': `attachment; filename="${skuTxtName(st, day, n)}"` });
+        return send(res, 200, files[n - 1], 'text/plain; charset=utf-8', { 'Content-Disposition': `attachment; filename="${skuTxtName(st, day, n, mp)}"` });
       }
 
       if (p === '/api/wb/state' && req.method === 'GET') return send(res, 200, { ready: false });

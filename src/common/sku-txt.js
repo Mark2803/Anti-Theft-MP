@@ -19,6 +19,21 @@ export function ozonSkus(list) {
   return out;
 }
 
+// Артикулы Wildberries (02.12.2026, просьба Марка «и для ВБ так же»): находки ВБ хранятся как wb<артикул>,
+// в файл идёт сам артикул (только цифры), без повторов, в порядке списка.
+export function wbNms(list) {
+  const out = [];
+  const seen = new Set();
+  for (const s of list) {
+    if (s?.mp !== 'wb' && !/^wb/.test(String(s?.sku ?? ''))) continue;
+    const nm = String(s?.nm ?? String(s?.sku ?? '').replace(/^wb/, '')).trim();
+    if (!/^\d{5,12}$/.test(nm) || seen.has(nm)) continue;
+    seen.add(nm);
+    out.push(nm);
+  }
+  return out;
+}
+
 // Раскладка SKU по файлам. Возвращает массив строк — содержимое файлов по порядку.
 // SKU длиннее предела (на практике не бывает) кладётся целиком в отдельный файл.
 export function packSkus(skus, limit = SKU_TXT_LIMIT) {
@@ -35,7 +50,7 @@ export function packSkus(skus, limit = SKU_TXT_LIMIT) {
   return files;
 }
 
-// Имя файла: antivor-ozon-sku-<вид>-<дата>-<номер>.txt (номер с 1, по порядку).
-export function skuTxtName(view, date, part) {
-  return `antivor-ozon-sku-${view}-${date}-${part}.txt`;
+// Имя файла: antivor-ozon-sku-<вид>-<дата>-<номер>.txt (номер с 1, по порядку); для ВБ — antivor-wb-sku-….
+export function skuTxtName(view, date, part, mp = 'ozon') {
+  return `antivor-${mp === 'wb' ? 'wb' : 'ozon'}-sku-${view}-${date}-${part}.txt`;
 }

@@ -37,6 +37,18 @@ function finalInfo(x) {
 }
 let query = '';
 const selected = new Set(); // выбранные галочками SKU
+// Список находок можно свернуть (просьба Марка 02.12.2026: «дойти до настроек, не листая бесконечный список»);
+// развёрнутый показывает карточки порциями по PAGE, дальше — «Показать ещё».
+const PAGE = 20;
+let shown = PAGE;
+let findsOpen = localStorage.getItem('antivor-finds') !== 'closed';
+function showFinds() {
+  $('#finds-body').hidden = !findsOpen;
+  const t = $('#finds-toggle');
+  t.setAttribute('aria-expanded', String(findsOpen));
+  const n = ['journal', 'shops'].includes(view) ? null : state ? state.suspects.filter(inView).length : null;
+  t.textContent = findsOpen ? 'Свернуть список' : `Развернуть список${n !== null ? ` (${n})` : ''}`;
+}
 
 // Страница открыта в приложении на компьютере Марка (127.0.0.1:3421): ключ из ссылки ярлыка.
 const KEY = new URLSearchParams(location.search).get('k') || '';
@@ -106,7 +118,9 @@ function render() {
   if (state.ai && aiSel && aiSel !== 'none' && !state.ai.providers[aiSel]?.set) info = `<p class="err">Выбран ИИ «${esc(state.ai.providers[aiSel].name)}», но его ключ не введён — робот работает без ИИ. Вставьте ключ: <a href="#ai-key-row" class="open-ai-key">открыть поле ключа</a> или выберите там другой ИИ.</p>${info}`;
   // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
   if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
-  else if (last && last.where === 'компьютер' && last.version !== state.version) info = `<p class="err">Последний прогон сделала старая версия робота на компьютере${last.version ? ` (${esc(last.version)})` : ''}. Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
+  // Прогон старой версии: это про прошлый прогон, а не про сейчас (02.12.2026 — Марк обновился, а красное предупреждение
+  // висело до следующего прогона). В окне приложения страница — это и есть приложение: версия совпала с сервером — оно новое.
+  else if (last && last.where === 'компьютер' && last.version !== state.version && !PC) info = `<p class="note">Последний прогон (${dt(last.startedAt)}) сделала прошлая версия робота${last.version ? ` (${esc(last.version)})` : ''}. Если вы уже обновили приложение на компьютере — всё в порядке: следующий прогон пройдёт новой версией, и это сообщение пропадёт. Если нет — PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
   if (state.learning?.length) info += `<details class="learned"><summary>Чему робот научился по вашим отметкам</summary><ul>${state.learning.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
   $('#run-info').innerHTML = info;
   $('#run-now').disabled = !!r.running;
@@ -127,6 +141,9 @@ function render() {
   $('#finds-title').textContent = `Находки ${MP_NAME[mp]}`;
   for (const c of document.querySelectorAll('#sum .card')) c.classList.toggle('active', c.dataset.go === view);
   $('#sku-txt').dataset.view = csvView;
+  $('#sku-txt').textContent = mp === 'wb' ? 'Артикулы копий (TXT)' : 'SKU копий (TXT)';
+  $('#sku-txt').title = `${mp === 'wb' ? 'Артикулы ВБ' : 'SKU Ozon'} через пробел, не больше 1000 символов в файле`;
+  showFinds();
   renderList();
   renderSettings();
   renderWb();
@@ -251,7 +268,7 @@ function renderList() {
   for (const k of [...selected]) if (!visible.has(k)) selected.delete(k);
   renderBulk(items);
   if (!items.length) { $('#list').innerHTML = `<p class="empty-list">${query ? 'Ничего не найдено.' : 'Здесь пусто.'}</p>`; return; }
-  $('#list').innerHTML = items.map((x) => {
+  $('#list').innerHTML = items.slice(0, shown).map((x) => {
     const st = Object.entries(state.statuses).map(([k, v]) => `<option value="${k}"${k === x.status ? ' selected' : ''}>${esc(v)}</option>`).join('');
     const days = x.complaintDate && x.state !== 'removed' ? daysSince(x.complaintDate) : null;
     const badge = x.archived ? `<span class="tag ok">В архиве с ${fmtDate(x.archived)}</span>`
@@ -288,7 +305,9 @@ function renderList() {
         </details>
       </div>
     </article>`;
-  }).join('');
+  }).join('') + (items.length > shown
+    ? `<div class="more-bar"><span class="hint">Показано ${shown} из ${items.length}</span><button class="ghost" data-more type="button">Показать ещё ${Math.min(PAGE, items.length - shown)}</button><button class="ghost" data-more="all" type="button">Показать все</button><button class="ghost" data-collapse type="button">Свернуть список</button></div>`
+    : items.length > PAGE ? '<div class="more-bar"><button class="ghost" data-collapse type="button">Свернуть список</button></div>' : '');
 }
 
 // Полоса над списком: «выбрать все» и действия над выбранными.
@@ -409,13 +428,22 @@ document.addEventListener('click', async (e) => {
     document.body.dataset.mp = mp;
     for (const el of document.querySelectorAll('[data-mp-only]')) el.hidden = el.dataset.mpOnly !== mp;
     if (mp === 'wb' && ['shops', 'disputed'].includes(view)) view = 'todo';
-    selected.clear(); query = ''; $('#q').value = '';
+    selected.clear(); query = ''; $('#q').value = ''; shown = PAGE;
     render();
     if (PC && tab.dataset.tab === 'wb') wbRefresh().catch(() => {});
     return;
   }
   const v = e.target.closest('[data-view], [data-go]');
-  if (v) { view = v.dataset.view || v.dataset.go; selected.clear(); render(); return; }
+  if (v) { view = v.dataset.view || v.dataset.go; selected.clear(); shown = PAGE; if (v.dataset.go && !findsOpen) { findsOpen = true; localStorage.setItem('antivor-finds', 'open'); } render(); if (v.dataset.go) $('.finds').scrollIntoView({ behavior: 'smooth' }); return; }
+  const more = e.target.closest('[data-more]');
+  if (more) { shown = more.dataset.more === 'all' ? Infinity : shown + PAGE; renderList(); return; }
+  if (e.target.closest('#finds-toggle, [data-collapse]')) {
+    findsOpen = e.target.closest('[data-collapse]') ? false : !findsOpen;
+    localStorage.setItem('antivor-finds', findsOpen ? 'open' : 'closed');
+    shown = PAGE; showFinds(); renderList();
+    if (!findsOpen) $('.finds').scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
   const sv = e.target.closest('[data-seller-view]');
   if (sv) { view = 'all'; query = sv.dataset.sellerView; $('#q').value = query; selected.clear(); render(); return; }
   const shop = e.target.closest('[data-shop]');
@@ -708,16 +736,17 @@ $('#sku-txt').addEventListener('click', async (e) => {
   e.preventDefault();
   const view = e.currentTarget.dataset.view || 'all';
   try {
-    const { files } = await api(`ozon/export-sku?view=${encodeURIComponent(view)}`);
-    if (!files.length) return toast('В этом списке нет SKU копий Ozon');
+    const q = `view=${encodeURIComponent(view)}&mp=${mp}`;
+    const { files } = await api(`ozon/export-sku?${q}`);
+    if (!files.length) return toast(mp === 'wb' ? 'В этом списке нет артикулов копий Wildberries' : 'В этом списке нет SKU копий Ozon');
     for (let i = 0; i < files.length; i++) {
       const a = document.createElement('a');
-      a.href = `api/ozon/export-sku?view=${encodeURIComponent(view)}&part=${i + 1}${PC ? `&k=${KEY}` : ''}`;
+      a.href = `api/ozon/export-sku?${q}&part=${i + 1}${PC ? `&k=${KEY}` : ''}`;
       a.download = files[i].name;
       document.body.append(a); a.click(); a.remove();
       if (i < files.length - 1) await new Promise((r) => setTimeout(r, 400));
     }
     const n = files.reduce((t, f) => t + f.count, 0);
-    toast(`Скачано файлов: ${files.length} (SKU: ${n})`);
+    toast(`Скачано файлов: ${files.length} (${mp === 'wb' ? 'артикулов' : 'SKU'}: ${n})`);
   } catch (err) { toast(err.message); }
 });

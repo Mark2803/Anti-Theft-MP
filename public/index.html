@@ -101,9 +101,11 @@
       <div class="row">
         <input id="q" type="search" placeholder="Найти: SKU, название, продавец" class="search">
         <a id="csv" class="ghost btn" href="#">Скачать список (Excel)</a>
-        <a id="sku-txt" data-mp-only="ozon" class="ghost btn" href="#" title="SKU копий через пробел, не больше 1000 символов в файле">SKU копий (TXT)</a>
+        <a id="sku-txt" class="ghost btn" href="#" title="SKU копий через пробел, не больше 1000 символов в файле">SKU копий (TXT)</a>
+        <button id="finds-toggle" class="ghost" type="button" aria-expanded="true">Свернуть список</button>
       </div>
     </div>
+    <div id="finds-body">
     <div class="chips" id="views" role="group" aria-label="Что показать">
       <button data-view="todo" aria-pressed="true">Проверить</button>
       <button data-view="disputed" aria-pressed="false" data-mp-only="ozon">Спорные</button>
@@ -122,6 +124,7 @@
       <div class="row" id="bulk-acts"></div>
     </div>
     <div id="list"></div>
+    </div>
   </section>
 
   <section class="box" id="review-box" hidden>

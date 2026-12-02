@@ -269,3 +269,8 @@ details.fold.danger .s-title { color: var(--red); }
 .segbar { display: flex; gap: 4px; margin-top: 10px; }
 .segbar i { flex: 1; height: 10px; border-radius: 99px; background: rgb(255 255 255 / 85%); overflow: hidden; }
 .segbar b { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .6s; }
+
+/* Список находок: порциями и сворачивается (02.12.2026) */
+.more-bar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 12px 0 2px; }
+.more-bar .hint { margin-right: 6px; }
+#finds-toggle[aria-expanded="false"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent-ink); }
