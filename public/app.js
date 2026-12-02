@@ -104,6 +104,7 @@ function render() {
   $('#view-hint').textContent = VIEW_HINTS[view] || '';
   const csvView = ['todo', 'disputed', 'dismissed', 'journal', 'shops'].includes(view) ? 'all' : view;
   $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
+  $('#sku-txt').dataset.view = csvView;
   renderList();
   renderSettings();
   renderWb();
@@ -652,4 +653,24 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('.open-ai-key')) return;
   e.preventDefault();
   const row = $('#ai-key-row'); row.closest('details').open = true; $('#settings').elements.aiProvider.value = state.settings.aiProvider; showAi(); row.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#ai-key').focus();
+});
+
+// SKU копий в TXT: сервер раскладывает SKU по файлам (не больше 1000 символов в файле,
+// SKU не разрывается), страница скачивает файлы по очереди.
+$('#sku-txt').addEventListener('click', async (e) => {
+  e.preventDefault();
+  const view = e.currentTarget.dataset.view || 'all';
+  try {
+    const { files } = await api(`ozon/export-sku?view=${encodeURIComponent(view)}`);
+    if (!files.length) return toast('В этом списке нет SKU копий Ozon');
+    for (let i = 0; i < files.length; i++) {
+      const a = document.createElement('a');
+      a.href = `api/ozon/export-sku?view=${encodeURIComponent(view)}&part=${i + 1}${PC ? `&k=${KEY}` : ''}`;
+      a.download = files[i].name;
+      document.body.append(a); a.click(); a.remove();
+      if (i < files.length - 1) await new Promise((r) => setTimeout(r, 400));
+    }
+    const n = files.reduce((t, f) => t + f.count, 0);
+    toast(`Скачано файлов: ${files.length} (SKU: ${n})`);
+  } catch (err) { toast(err.message); }
 });

@@ -15,7 +15,8 @@ import { readJson, update } from './src/common/store.js';
 import { decisionStats, learnModel, modelSummary } from './src/common/learn.js';
 import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
-import { suspectsCsv } from './src/common/csv.js';
+import { suspectsCsv, exportList } from './src/common/csv.js';
+import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName } from './src/common/sku-txt.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
 import { testVision, PROVIDERS, PROVIDER_IDS } from './src/common/ai-providers.js';
@@ -360,13 +361,23 @@ const server = http.createServer(async (req, res) => {
 
       if (p === '/api/ozon/export.csv' && req.method === 'GET') {
         const st = url.searchParams.get('view') || 'all';
-        let list = Object.values(await readJson(FILES.suspects, {})).filter((s) => s.status !== 'dismissed');
-        if (st === 'archive') list = list.filter((s) => s.archived);
-        else if (st !== 'all') list = list.filter((s) => !s.archived);
-        if (st === 'complain') list = list.filter((s) => s.state !== 'removed' && (s.status === 'confirmed' || s.status === 'new'));
-        if (st === 'hanging') list = list.filter((s) => s.state !== 'removed' && s.status === 'complained');
-        if (st === 'removed') list = list.filter((s) => s.state === 'removed');
+        const list = exportList(await readJson(FILES.suspects, {}), st);
         return send(res, 200, suspectsCsv(list), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="antivor-ozon-${st}-${mskDate()}.csv"` });
+      }
+
+      // SKU копий в TXT (через пробел, не больше SKU_TXT_LIMIT символов в файле).
+      // Без part — список файлов (JSON), с part=N — сам N-й файл.
+      if (p === '/api/ozon/export-sku' && req.method === 'GET') {
+        const st = url.searchParams.get('view') || 'all';
+        const files = packSkus(ozonSkus(exportList(await readJson(FILES.suspects, {}), st)));
+        const day = mskDate();
+        const part = url.searchParams.get('part');
+        if (part === null) {
+          return send(res, 200, { limit: SKU_TXT_LIMIT, files: files.map((t, i) => ({ name: skuTxtName(st, day, i + 1), chars: t.length, count: t.split(' ').length })) });
+        }
+        const n = Number(part);
+        if (!Number.isInteger(n) || n < 1 || n > files.length) return fail(res, 404, 'NOT_FOUND', 'Нет такого файла');
+        return send(res, 200, files[n - 1], 'text/plain; charset=utf-8', { 'Content-Disposition': `attachment; filename="${skuTxtName(st, day, n)}"` });
       }
 
       if (p === '/api/wb/state' && req.method === 'GET') return send(res, 200, { ready: false });

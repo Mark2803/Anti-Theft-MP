@@ -20,3 +20,14 @@ export function suspectsCsv(list, now = new Date()) {
   ]);
   return '﻿' + [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n') + '\r\n';
 }
+
+// Какие находки попадают в выгрузку (Excel и TXT) для вида списка на странице.
+export function exportList(suspects, st = 'all') {
+  let list = Object.values(suspects || {}).filter((s) => s.status !== 'dismissed');
+  if (st === 'archive') list = list.filter((s) => s.archived);
+  else if (st !== 'all') list = list.filter((s) => !s.archived);
+  if (st === 'complain') list = list.filter((s) => s.state !== 'removed' && (s.status === 'confirmed' || s.status === 'new'));
+  if (st === 'hanging') list = list.filter((s) => s.state !== 'removed' && s.status === 'complained');
+  if (st === 'removed') list = list.filter((s) => s.state === 'removed');
+  return list;
+}
