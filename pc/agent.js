@@ -55,8 +55,22 @@ function tail(file, bytes = 40_000) {
 }
 
 function startScan() {
-  if (scanRunning(PATHS.lock)) return false;
+  if (scanRunning(PATHS.lock) || scanRunning(PATHS.lockWb)) return false;
   spawn(process.execPath, [path.join(APP, 'pc', 'scan-pc.js')], { cwd: APP, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  return true;
+}
+
+// Wildberries (02.12.2026): отдельный прогон — поиск по фото ВБ. Одновременно с Ozon не запускается.
+function startWb() {
+  if (scanRunning(PATHS.lock) || scanRunning(PATHS.lockWb)) return false;
+  spawn(process.execPath, [path.join(APP, 'pc', 'scan-wb-pc.js')], { cwd: APP, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  return true;
+}
+function stopWb() {
+  const pid = scanRunning(PATHS.lockWb);
+  if (!pid) return false;
+  if (WIN) execFile(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+  else process.kill(pid);
   return true;
 }
 
@@ -77,10 +91,11 @@ async function forceStop(cfg) {
   const run = (file, args) => new Promise((done) => execFile(file, args, { windowsHide: true, timeout: 30_000 }, () => done()));
   if (WIN) {
     if (pid) await run(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F']);
-    const ps = "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*scan-pc.js*') -or ($_.Name -in 'chrome.exe','msedge.exe' -and $_.CommandLine -like '*chrome-profile-v2*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+    const ps = "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and ($_.CommandLine -like '*scan-pc.js*' -or $_.CommandLine -like '*scan-wb-pc.js*')) -or ($_.Name -in 'chrome.exe','msedge.exe' -and ($_.CommandLine -like '*chrome-profile-v2*' -or $_.CommandLine -like '*chrome-profile-wb*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
     await run(POWERSHELL, ['-NoProfile', '-Command', ps]);
   } else if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* уже нет */ } }
   try { unlinkSync(PATHS.lock); } catch { /* нет файла */ }
+  try { unlinkSync(PATHS.lockWb); } catch { /* нет файла */ }
   const line = `${new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}  Прогон остановлен вручную (принудительно). Найденное сохранено.`;
   try { appendFileSync(PATHS.log, `${line}\n`); } catch { /* нет файла */ }
   try { if (cfg.token) await remoteRepo(cfg.server, cfg.token).progress({ running: false }, `${line}\n`, false); } catch { /* сервер недоступен */ }
@@ -181,6 +196,9 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (p === '/api/pc/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
+    if (p === '/api/pc/wb/status') return send(res, 200, { running: Boolean(scanRunning(PATHS.lockWb)), ozonRunning: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.logWb) });
+    if (p === '/api/pc/wb/run' && req.method === 'POST') return send(res, 200, { ok: startWb(), ozonRunning: Boolean(scanRunning(PATHS.lock)) });
+    if (p === '/api/pc/wb/stop' && req.method === 'POST') return send(res, 200, { ok: stopWb() });
     if (p === '/api/pc/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
     if (p === '/api/pc/force-stop' && req.method === 'POST') return send(res, 200, { ok: await forceStop(cfg) });
     if (p === '/api/pc/schedule' && req.method === 'POST') {

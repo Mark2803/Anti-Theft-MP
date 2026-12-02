@@ -1,6 +1,7 @@
 // Настройки робота Ozon по умолчанию. Марк меняет их в интерфейсе «Антивора»,
 // сохранённые лежат в data/ozon/settings.json.
 import { PROVIDER_IDS } from '../common/ai-providers.js';
+import { normalizeWb } from '../wb/settings.js';
 
 export const DEFAULT_SETTINGS = {
   // Свои товары-оригиналы (SKU Ozon). Список — из стратегии магазина 24.11.2026.
@@ -114,6 +115,8 @@ export function normalizeSettings(input = {}) {
     delayMinSec: clampInt(input.delayMinSec, 3, 120, d.delayMinSec),
     delayMaxSec: clampInt(input.delayMaxSec, 3, 180, d.delayMaxSec),
     maxPagesPerRun: clampInt(input.maxPagesPerRun, 10, 2000, d.maxPagesPerRun),
+    // Wildberries (02.12.2026) — свои настройки, хранятся здесь же.
+    wb: normalizeWb(input.wb),
   };
   s.aiJudge = s.aiProvider !== 'none'; // старое имя: «ИИ включён»
   if (s.delayMaxSec < s.delayMinSec) s.delayMaxSec = s.delayMinSec;

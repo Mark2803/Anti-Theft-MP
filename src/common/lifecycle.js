@@ -166,6 +166,7 @@ export function applyRecheck(s, check, { now = new Date(), minPhoto = 60 } = {})
 // Нужно ли перепроверять карточку сегодня.
 export function needsRecheck(s, now = new Date()) {
   if (s.status === 'dismissed' || s.archived) return false;
+  if (s.mp === 'wb') return false; // находки Wildberries робот Ozon не перепроверяет (это другой сайт)
   if (s.lastCheckAt === mskDate(now)) return false;
   // Удалённые — раз в 7 дней: вдруг вернутся.
   if (s.state === 'removed') return !s.lastCheckAt || daysBetween(s.lastCheckAt, mskDate(now)) >= 7;
@@ -194,6 +195,16 @@ export function summarize(list, now = new Date()) {
 
 // Текст жалобы — по одной позиции, как теперь требует Ozon (SKU оригинала + SKU копии).
 export function complaintText(s, shopName = 'Чайный Мастер') {
+  if (s.mp === 'wb') {
+    return [
+      `Копия нашей карточки: использованы наши фотографии/инфографика без разрешения.`,
+      `Артикул копии на Wildberries: ${s.nm || String(s.sku).replace(/^wb/, '')} — ${s.url}`,
+      s.seller ? `Продавец копии: ${s.seller}${s.sellerId ? ` (${s.sellerId})` : ''}` : '',
+      `Наш оригинал: ${s.originalTitle || s.originalSku}${/^\d+$/.test(String(s.originalSku)) ? ` — https://www.ozon.ru/product/${s.originalSku}/` : ''}`,
+      `Совпадение фото (нейросеть): ${s.photoPercent} %.`,
+      `Права на фото принадлежат продавцу «${shopName}», исходные файлы готовы предоставить.`,
+    ].filter(Boolean).join('\n');
+  }
   const parts = [
     `Копия нашей карточки: использованы наши фотографии/инфографика${s.textPercent >= 30 ? ' и описание' : ''} без разрешения.`,
     `SKU оригинала: ${s.originalSku} — https://www.ozon.ru/product/${s.originalSku}/`,
@@ -220,6 +231,7 @@ export const SHOP_RESCAN_DAYS = 7;
 export function sellersSummary(suspects, sellers = {}, now = new Date()) {
   const map = new Map();
   for (const x of suspects) {
+    if (x.mp === 'wb') continue; // магазины Wildberries — не магазины Ozon (робот Ozon их не открывает)
     const slug = sellerSlug(x.sellerUrl);
     if (!slug) continue;
     const m = map.get(slug) || { slug, name: x.seller || slug, url: `https://www.ozon.ru/seller/${slug}/`, total: 0, toCheck: 0, confirmed: 0, complained: 0, removed: 0, dismissed: 0, disputed: 0 };

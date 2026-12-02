@@ -106,6 +106,7 @@ function render() {
   $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
   renderList();
   renderSettings();
+  renderWb();
   renderOriginals();
 }
 
@@ -237,11 +238,11 @@ function renderList() {
     return `<article class="item${selected.has(x.sku) ? ' sel' : ''}" data-sku="${esc(x.sku)}">
       <label class="pick" title="Выбрать"><input type="checkbox" data-pick${selected.has(x.sku) ? ' checked' : ''}></label>
       <div class="pics">
-        <figure>${pic(pair.mine)}<figcaption>Моё (${esc(x.originalSku)})</figcaption></figure>
+        <figure>${pic(pair.mine)}<figcaption>Моё (${esc(x.mineFile || x.originalSku)})</figcaption></figure>
         <figure>${pic(pair.theirs || x.image)}<figcaption>Их</figcaption></figure>
       </div>
       <div class="info">
-        <div class="ttl"><a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a> ${badge}${isDisputed(x) && x.status === 'new' ? ' <span class="tag disputed">спорное</span>' : ''}</div>
+        <div class="ttl">${x.mp === 'wb' ? `<span class="tag wb">ВБ</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">арт. ${esc(x.nm || x.sku)}</a>` : `<a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a>`} ${badge}${isDisputed(x) && x.status === 'new' ? ' <span class="tag disputed">спорное</span>' : ''}</div>
         <div class="name">${esc(x.title || '—')}</div>
         <div class="meta">Продавец: ${x.sellerUrl ? `<a href="${esc(x.sellerUrl)}" target="_blank" rel="noopener">${esc(x.seller || '—')}</a>` : esc(x.seller || '—')}</div>
         <div class="meta">Фото: <b>${x.photoPercent} %</b>${x.photoNow !== undefined && x.photoNow !== x.photoPercent ? ` (сейчас ${x.photoNow} %)` : ''}${x.textPercent ? ` · описание: <b>${x.textPercent} %</b>` : ''} · найдена ${fmtDate(x.foundAt)}</div>
@@ -294,6 +295,52 @@ async function bulk(action, skus) {
 }
 
 const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoStopEmpty', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun', 'checkPages'];
+// --- Wildberries (02.12.2026) ---
+function renderWb() {
+  const f = $('#wb-settings'); const w = state.settings?.wb;
+  if (!w) return;
+  const list = state.suspects.filter((x) => x.mp === 'wb');
+  const lastWb = (state.runs || []).find((r) => /Wildberries/.test(r.where || ''));
+  $('#wb-stat').textContent = `В списке находок Wildberries: ${list.length} (проверить: ${list.filter((x) => x.status === 'new' && !x.archived).length}).${lastWb ? ` Последний поиск: ${dt(lastWb.startedAt)} — поисков по фото ${lastWb.photos ?? 0}, сверено ${lastWb.detailed ?? 0}, новых копий ${lastWb.found ?? 0}${lastWb.error ? `, ошибка: ${lastWb.error}` : ''}.` : ' Поиск ещё не запускался.'}`;
+  $('#wb-pc').hidden = !PC; $('#wb-nopc').hidden = PC;
+  if (f.dataset.dirty) return;
+  for (const k of ['photoDir', 'photosPerRun', 'maxResults', 'copyPercent']) f.elements[k].value = w[k];
+  for (const k of ['photoSearch', 'morePhotos', 'wholeImage']) f.elements[k].checked = w[k];
+  f.elements.mySellers.value = w.mySellers.join('\n');
+  f.elements.myNms.value = w.myNms.join('\n');
+}
+$('#wb-settings').addEventListener('input', (e) => { e.currentTarget.dataset.dirty = '1'; });
+$('#wb-settings').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  const wb = {
+    photoDir: f.elements.photoDir.value.trim(), photosPerRun: Number(f.elements.photosPerRun.value), maxResults: Number(f.elements.maxResults.value),
+    copyPercent: Number(f.elements.copyPercent.value), photoSearch: f.elements.photoSearch.checked, morePhotos: f.elements.morePhotos.checked,
+    wholeImage: f.elements.wholeImage.checked, mySellers: f.elements.mySellers.value.split('\n'), myNms: f.elements.myNms.value.split('\n'),
+  };
+  try { await api('ozon/settings', { method: 'PUT', body: JSON.stringify({ ...state.settings, wb }) }); delete f.dataset.dirty; toast('Настройки Wildberries сохранены'); await load(); } catch (err) { toast(err.message); }
+});
+async function wbRefresh() {
+  const s = await api('pc/wb/status');
+  $('#wb-state').textContent = s.running ? 'Идёт поиск на Wildberries' : s.ozonRunning ? 'Идёт прогон Ozon — ВБ можно запустить после него' : '';
+  $('#wb-run').disabled = s.running || s.ozonRunning;
+  $('#wb-stop').hidden = !s.running;
+  const l = $('#wb-log');
+  if (!l.hidden) { const end = l.scrollTop + l.clientHeight >= l.scrollHeight - 20; l.textContent = s.log || 'Журнал пуст.'; if (end) l.scrollTop = l.scrollHeight; }
+  return s;
+}
+if (PC) {
+  $('#wb-run').addEventListener('click', async () => {
+    if ($('#wb-settings').dataset.dirty) { toast('Сначала сохраните настройки Wildberries'); return; }
+    const r = await api('pc/wb/run', { method: 'POST', body: '{}' });
+    toast(r.ok ? 'Поиск на Wildberries запущен — откроется окно Chrome.' : r.ozonRunning ? 'Идёт прогон Ozon — запустите ВБ после него.' : 'Поиск на Wildberries уже идёт.');
+    setTimeout(() => wbRefresh().catch(() => {}), 1500);
+  });
+  $('#wb-stop').addEventListener('click', async () => { if (confirm('Остановить поиск на Wildberries? Уже найденное сохранится.')) { await api('pc/wb/stop', { method: 'POST', body: '{}' }); setTimeout(() => wbRefresh().catch(() => {}), 2000); } });
+  $('#wb-show-log').addEventListener('click', async () => { const l = $('#wb-log'); l.hidden = !l.hidden; if (!l.hidden) { await wbRefresh(); l.scrollTop = l.scrollHeight; } });
+  setInterval(() => { if (!$('#wb').hidden) wbRefresh().catch(() => {}); }, 5000);
+}
+
 function renderSettings() {
   const f = $('#settings'); const s = state.settings;
   if (f.dataset.dirty) return;
@@ -329,6 +376,7 @@ document.addEventListener('click', async (e) => {
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b === tab));
     $('#ozon').hidden = tab.dataset.tab !== 'ozon';
     $('#wb').hidden = tab.dataset.tab !== 'wb';
+    if (PC && tab.dataset.tab === 'wb') wbRefresh().catch(() => {});
     return;
   }
   const v = e.target.closest('[data-view], [data-go]');
@@ -457,6 +505,7 @@ $('#settings').addEventListener('submit', async (e) => {
   body.searchByQueries = f.elements.searchByQueries.checked;
   body.similarBlocks = f.elements.similarBlocks.checked;
   body.photoSearch = f.elements.photoSearch.checked;
+  body.wb = state.settings.wb; // настройки Wildberries сохраняются своей кнопкой — здесь не трогаем
   const bad = body.mySkus.map((x) => x.trim()).filter((x) => x && !SKU_RE.test(x));
   if (bad.length) { toast(`SKU — только цифры: ${bad.join(', ')}`); return; }
   try { await api('ozon/settings', { method: 'PUT', body: JSON.stringify(body) }); delete f.dataset.dirty; toast('Настройки сохранены'); await load(); } catch (err) { toast(err.message); }

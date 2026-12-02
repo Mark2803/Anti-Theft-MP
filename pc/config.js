@@ -14,6 +14,12 @@ export const PATHS = {
   profile: path.join(HOME, 'chrome-profile-v2'),
   log: path.join(HOME, 'last-run.log'),
   lock: path.join(HOME, 'scan.lock'),
+  // Wildberries (02.12.2026): свой профиль Chrome, журнал, признак прогона и папка своих фото для загрузки.
+  profileWb: path.join(HOME, 'chrome-profile-wb'),
+  logWb: path.join(HOME, 'last-run-wb.log'),
+  lockWb: path.join(HOME, 'scan-wb.lock'),
+  wbPhotos: path.join(HOME, 'wb-photos'),
+  models: path.join(HOME, 'models'),
 };
 
 export function loadConfig() {

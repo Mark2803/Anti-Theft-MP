@@ -36,7 +36,7 @@ details.box[open] > summary { margin-bottom: 12px; }
 .run .live { color: var(--blue); font-weight: 700; }
 .err { color: var(--red); }
 .note { color: var(--amber); }
-#log { background: #0b1726; color: #cfe1ff; padding: 12px; border-radius: 10px; max-height: 360px; overflow: auto; font-size: 12px; white-space: pre-wrap; margin-top: 10px; }
+#log, #wb-log { background: #0b1726; color: #cfe1ff; padding: 12px; border-radius: 10px; max-height: 360px; overflow: auto; font-size: 12px; white-space: pre-wrap; margin-top: 10px; }
 
 .list-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -141,3 +141,7 @@ button.link { background: none; padding: 0; color: var(--blue); text-decoration:
 .tag.okshop { background: #eef2f7; color: var(--muted); }
 
 .tag.disputed { background: #fff3cd; color: #7a5a00; }
+/* Wildberries (02.12.2026) */
+.tag.wb { background: #f3e3ff; color: #7b1fa2; }
+#wb-settings label:not(.check) { display: block; margin: 8px 0; }
+#wb-settings input:not([type=checkbox]), #wb-settings textarea { width: 100%; }

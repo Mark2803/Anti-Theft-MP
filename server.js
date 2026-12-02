@@ -109,7 +109,7 @@ const SEC = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' https://*.ozone.ru data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' https://*.ozone.ru https://*.wbbasket.ru https://*.wbcontent.net data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
 };
 function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC, ...extra });
@@ -176,7 +176,7 @@ async function agentApi(req, res, op) {
       if (!/^\d{5,12}$/.test(String(b.sku)) || !isObj(b.check)) return fail(res, 400, 'BAD', 'Нет данных');
       return send(res, 200, { suspect: await repo.recheck(String(b.sku), b.check, Number(b.minPhoto) || 60) });
     case 'suspects':
-      if (!isObj(b.suspect) || !/^\d{5,12}$/.test(String(b.suspect.sku))) return fail(res, 400, 'BAD', 'Нет данных');
+      if (!isObj(b.suspect) || !/^(?:wb)?\d{5,12}$/.test(String(b.suspect.sku))) return fail(res, 400, 'BAD', 'Нет данных');
       await repo.addSuspect(b.suspect); return send(res, 200, { ok: true });
     case 'seen':
       if (!isObj(b.seen)) return fail(res, 400, 'BAD', 'Нет данных');
@@ -249,7 +249,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, settings: s });
       }
 
-      const m = p.match(/^\/api\/ozon\/suspects\/(\d{5,12})$/);
+      const m = p.match(/^\/api\/ozon\/suspects\/((?:wb)?\d{5,12})$/);
       if (m && req.method === 'PATCH') {
         const edit = await readBody(req);
         let found = false;
@@ -315,7 +315,7 @@ const server = http.createServer(async (req, res) => {
       // Сразу несколько карточек: копия / не копия / жалоба подана / архив / удалить из списка.
       if (p === '/api/ozon/suspects/bulk' && req.method === 'POST') {
         const b = await readBody(req);
-        const skus = (Array.isArray(b.skus) ? b.skus : []).map(String).filter((x) => /^\d{5,12}$/.test(x)).slice(0, 2000);
+        const skus = (Array.isArray(b.skus) ? b.skus : []).map(String).filter((x) => /^(?:wb)?\d{5,12}$/.test(x)).slice(0, 2000);
         if (!skus.length) return fail(res, 400, 'BAD', 'Не выбрано ни одной карточки');
         let r;
         await update(FILES.suspects, {}, (all) => { r = applyBulk(all, skus, String(b.action || '')); });

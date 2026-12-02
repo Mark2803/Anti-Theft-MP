@@ -197,10 +197,37 @@
 </main>
 
 <main id="wb" class="panel" hidden>
-  <section class="box empty">
-    <h2>Wildberries</h2>
-    <p>Раздел готовится: сначала запускаем и настраиваем робота на Ozon, затем таким же способом подключим Wildberries.</p>
+  <section class="box">
+    <h2>Wildberries: поиск копий по фото</h2>
+    <p>Робот открывает Wildberries в отдельном окне Chrome, загружает ваши фото с компьютера в «поиск по фото» ВБ (рамка — на всё фото, чтобы ВБ искал тот же снимок, а не похожий товар), берёт всю выдачу (~250 товаров на фото) и сверяет фото каждого товара с вашими нейросетью SSCD. Сходство от порога (75 %) — карточка попадает в общий список <b>«Проверить»</b> (вкладка Ozon) с меткой <span class="tag wb">ВБ</span>, артикулом и продавцом. Ozon при этом не трогается.</p>
+    <p class="hint" id="wb-stat"></p>
+    <div id="wb-pc" hidden>
+      <div class="row">
+        <button id="wb-run" type="button">Искать на Wildberries</button>
+        <button id="wb-stop" class="ghost" type="button" hidden>Остановить</button>
+        <button id="wb-show-log" class="ghost" type="button">Журнал поиска ВБ</button>
+        <span id="wb-state" class="hint"></span>
+      </div>
+      <pre id="wb-log" hidden></pre>
+    </div>
+    <p class="hint" id="wb-nopc">Запуск — в окне «Антивор» на компьютере (ярлык на рабочем столе), вкладка «Wildberries».</p>
   </section>
+  <form id="wb-settings" class="box settings">
+    <h3>Настройки поиска на Wildberries</h3>
+    <label class="check"><input type="checkbox" name="photoSearch"> Искать копии через поиск по фото Wildberries</label>
+    <label>Папка с вашими фото на компьютере <input name="photoDir" placeholder="например C:\Users\Марк\Pictures\Чай — пусто: фото ваших карточек Ozon"></label>
+    <p class="hint">Пусто — робот сам скачает фото ваших карточек Ozon (обложки и слайды) в папку %LOCALAPPDATA%\Antivor\wb-photos и будет загружать их оттуда. Можно указать свою папку с исходниками фото (jpg, png, webp; вложенные папки — на один уровень).</p>
+    <div class="grid3">
+      <label>Фото за прогон <input type="number" name="photosPerRun" min="1" max="200"></label>
+      <label>Товаров выдачи на фото <input type="number" name="maxResults" min="10" max="1000"></label>
+      <label>Порог копии, % <input type="number" name="copyPercent" min="50" max="99"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="morePhotos"> Если обложка похожа наполовину (60–75 %) — сверять и другие фото карточки (до 6)</label>
+    <label class="check"><input type="checkbox" name="wholeImage"> Искать по всему фото (рекомендуется; без галочки ВБ ищет по вырезанному «предмету» и находит просто похожие товары)</label>
+    <label>Свои продавцы на ВБ (номер или название, по одному в строке) <textarea name="mySellers" rows="2"></textarea></label>
+    <label>Свои артикулы ВБ <textarea name="myNms" rows="2"></textarea></label>
+    <button type="submit">Сохранить настройки ВБ</button>
+  </form>
 </main>
 
 <div id="toast" class="toast" role="status" hidden></div>
