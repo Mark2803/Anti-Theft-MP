@@ -165,28 +165,42 @@ export class Review {
     return this.afterOpen();
   }
 
-  // Карточка открылась или её больше нет? Ждём до ~8 с, пока сайт дорисует страницу. true — карточки нет.
-  async afterOpen() {
+  // Полоса с вопросом — сразу, как открылась страница (02.12.2026: раньше робот ждал до ~8 с заголовок карточки,
+  // и Марк по 5 с ждал вопроса). Есть ли карточка на сайте, робот смотрит параллельно: увидел «ничего не найдено» —
+  // сам пропускает её (ответ 'gone'), даже если вопрос уже на экране.
+  afterOpen() {
     this.goneNow = false;
-    let st = 'wait';
-    for (let i = 0; i < 16 && st === 'wait'; i++) {
-      const r = await this.page.evaluate(() => ({ text: document.body?.innerText || '', title: Boolean(document.querySelector('h1')) })).catch(() => null);
-      if (r) st = pageState(r.text, r.title);
-      if (st === 'wait') await sleep(500);
-    }
-    this.goneNow = st === 'gone';
-    await this.overlay();
-    // Сайт дорисовывает страницу — повторим полосу, если её стёрли.
-    if (!this.goneNow) setTimeout(() => this.overlay(), 1500);
-    return this.goneNow;
+    const id = (this.showId = (this.showId || 0) + 1);
+    this.overlay().catch(() => {});
+    setTimeout(() => { if (this.showId === id && !this.goneNow) this.overlay().catch(() => {}); }, 1500); // сайт дорисовывает страницу
+    this.stateP = (async () => {
+      let st = 'wait';
+      for (let i = 0; i < 16 && st === 'wait' && this.showId === id; i++) {
+        const r = await this.page.evaluate(() => ({ text: document.body?.innerText || '', title: Boolean(document.querySelector('h1')) })).catch(() => null);
+        if (r) st = pageState(r.text, r.title);
+        if (st === 'wait') await sleep(500);
+      }
+      if (st === 'gone' && this.showId === id) {
+        this.goneNow = true;
+        await this.overlay().catch(() => {});
+        this.answer('gone');
+      }
+      return st;
+    })();
+    return false;
   }
 
-  // Ждём клавишу (ручной режим) или интервал (авто). Возвращает 'copy' | 'not' | 'back' | 'stop' | 'auto'.
+  // Ждём клавишу (ручной режим) или интервал (авто). Возвращает 'copy' | 'not' | 'back' | 'stop' | 'auto' | 'gone'.
+  // В автоматическом режиме отсчёт начинается, когда понятно, что карточка есть (чтобы удалённую не отметить «копией»).
   wait() {
     return new Promise((resolve) => {
+      if (this.goneNow) { resolve('gone'); return; }
       this.waiter = resolve;
       if (this.state.mode === 'auto' && !this.state.paused) {
-        this.timer = setTimeout(() => { if (this.waiter === resolve) { this.waiter = null; resolve('auto'); } }, this.state.interval * 1000);
+        Promise.resolve(this.stateP).then(() => {
+          if (this.waiter !== resolve) return;
+          this.timer = setTimeout(() => { if (this.waiter === resolve) { this.waiter = null; resolve('auto'); } }, this.state.interval * 1000);
+        });
       }
     });
   }
@@ -225,14 +239,15 @@ export class Review {
     const s = this.state;
     let dir = 1; // куда идём: вперёд или назад (← пропускает удалённые и назад)
     while (s.running && s.i < s.queue.length) {
-      if (await this.show()) {
+      await this.show();
+      const v = await this.wait();
+      if (v === 'gone') {
         // Карточки нет: «удалена», без вопроса. Решения Марка по ней не нужны.
         if (!s.results.some((r) => r.sku === s.queue[s.i] && r.verdict === 'gone')) await this.record(s.queue[s.i], 'gone');
         await sleep(1200);
         if (dir < 0 && s.i > 0) s.i--; else { dir = 1; s.i++; }
         continue;
       }
-      const v = await this.wait();
       dir = v === 'back' ? -1 : 1;
       if (!s.running || v === 'stop') break;
       if (v === 'resume') continue; // после паузы — та же карточка ещё раз
@@ -246,6 +261,7 @@ export class Review {
   finish() {
     const s = this.state;
     if (!s.running) return;
+    this.showId = (this.showId || 0) + 1; // проверка «есть ли карточка» для последней страницы больше не нужна
     s.running = false; s.paused = false;
     s.finishedAt = new Date().toISOString();
     this.page?.evaluate(() => document.getElementById('antivor-ov')?.remove()).catch(() => {});

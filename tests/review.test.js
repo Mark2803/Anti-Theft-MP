@@ -38,3 +38,32 @@ test('проверка глазами: удалённые карточки пр�
   assert.deepEqual(saved, [['wb111', 'copy'], ['wb222', 'gone'], ['wb333', 'copy']]);
   assert.equal(rv.status().gone, 1);
 });
+
+test('проверка глазами: вопрос «копия / не копия» появляется сразу, не дожидаясь, пока сайт дорисует карточку', async () => {
+  let overlayAt = 0;
+  const t0 = Date.now();
+  const page = {
+    goto: async () => {},
+    // Сайт долго рисует карточку (3 с) — полоса с вопросом должна появиться раньше
+    evaluate: async (fn) => {
+      if (String(fn).includes('innerText')) { await new Promise((r) => setTimeout(r, 3000)); return { text: 'Смола\nВ корзину', title: true }; }
+      if (!overlayAt) overlayAt = Date.now() - t0;
+      return undefined;
+    },
+    url: () => 'https://www.wildberries.ru/catalog/111/detail.aspx',
+  };
+  const rv = new Review({ setVerdict: async () => {}, log: () => {} });
+  rv.page = page;
+  Object.assign(rv.state, { running: true, queue: ['wb111'] });
+  rv.info = { wb111: { sku: 'wb111' } };
+  const done = rv.loop();
+  let askedAt = 0;
+  while (rv.state.running) {
+    if (rv.waiter && !askedAt) { askedAt = Date.now() - t0; rv.onKey('KeyN'); }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await done;
+  assert.ok(overlayAt < 300, `полоса появилась через ${overlayAt} мс`);
+  assert.ok(askedAt < 300, `вопрос ждал ответа через ${askedAt} мс`);
+  assert.equal(rv.status().notCopies, 1);
+});
