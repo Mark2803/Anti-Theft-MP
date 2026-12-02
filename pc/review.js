@@ -14,6 +14,17 @@ import { chromium } from 'playwright';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Карточки больше нет на сайте (просьба Марка 02.12.2026: «много раз — „по вашему запросу ничего не найдено“»):
+// Wildberries пишет «По Вашему запросу ничего не найдено», Ozon — «Такой страницы не существует».
+// Такую карточку не показываем на «копия / не копия»: отмечаем «удалена» и идём дальше.
+export const GONE_RE = /По Вашему запросу ничего не найдено|Такой страницы не существует|Страница не найдена|Товар не найден/i;
+// Смотрим верх страницы (там заголовок), а не всю: ниже бывают чужие блоки «Хит продаж» с любым текстом.
+export function pageState(text, hasTitle) {
+  const top = String(text || '').slice(0, 3000);
+  if (GONE_RE.test(top)) return 'gone';
+  return hasTitle ? 'card' : 'wait';
+}
+
 // Полоса поверх карточки Ozon или Wildberries. Выполняется внутри страницы маркетплейса.
 function renderOverlay(d) {
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,7 +41,7 @@ function renderOverlay(d) {
     }, true);
     el.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) window.antivorKey?.(b.dataset.k); });
   }
-  const wrong = !location.pathname.includes(d.id);
+  const wrong = !d.gone && !location.pathname.includes(d.id);
   const img = (u, t) => (u ? `<figure style="margin:0;text-align:center"><img src="${esc(u)}" style="height:74px;width:56px;object-fit:cover;border-radius:6px;background:#fff"><figcaption style="font-size:11px;opacity:.8">${t}</figcaption></figure>` : '');
   const btn = (k, t, bg) => `<button data-k="${k}" style="font:600 14px system-ui;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;background:${bg};color:#fff">${t}</button>`;
   const recent = d.paused && d.recent?.length
@@ -53,6 +64,7 @@ function renderOverlay(d) {
       ${btn('KeyY', 'Y — копия', '#12a150')}${btn('KeyN', 'N — не копия', '#d6243a')}
       ${btn('ArrowLeft', '← назад', '#2b4763')}${d.mode === 'auto' ? btn('Space', d.paused ? 'Пробел — дальше' : 'Пробел — пауза', '#005bff') : ''}${btn('Escape', 'Esc — закончить', '#2b4763')}
     </div>
+    ${d.gone ? '<div style="flex-basis:100%;background:#2b4763;border-radius:8px;padding:8px 12px;font-weight:700">Этой карточки больше нет на сайте — отмечаю «удалена» и показываю следующую…</div>' : ''}
     ${d.mode === 'auto' && !d.paused ? `<div style="flex-basis:100%;height:4px;background:#ffffff22;border-radius:4px;overflow:hidden"><i style="display:block;height:100%;width:100%;background:#ffd400;transform-origin:left;animation:antivorBar ${d.interval}s linear forwards"></i></div><style>@keyframes antivorBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}</style>` : ''}
     ${recent}`;
   // Сдвигаем страницу вниз, чтобы полоса не закрывала верх карточки.
@@ -78,6 +90,7 @@ export class Review {
       running: s.running, paused: s.paused, mode: s.mode, interval: s.interval, total: s.queue.length,
       n: Math.min(s.i + 1, s.queue.length), current: s.queue[s.i] || '', error: s.error, finishedAt: s.finishedAt,
       copies: s.results.filter((r) => r.verdict === 'copy').length,
+      gone: s.results.filter((r) => r.verdict === 'gone').length,
       notCopies: s.results.filter((r) => r.verdict === 'not').length,
       results: s.results.slice(-200),
     };
@@ -121,7 +134,7 @@ export class Review {
       sku, wb: /^wb/.test(sku), id: sku.replace(/^wb/, ''), n: s.i + 1, total: s.queue.length, mode: s.mode, interval: s.interval, paused: s.paused,
       known: Boolean(this.info[sku]), originalSku: x.originalSku, photo: x.photoPercent ?? 0, text: x.textPercent ?? 0,
       seller: x.seller, mine: x.pair?.mine, theirs: x.pair?.theirs || x.image, status: done.has(sku) ? (done.get(sku) === 'copy' ? 'отмечена: копия' : 'отмечена: не копия') : x.statusText,
-      recent: s.results.slice(-8).reverse(),
+      recent: s.results.slice(-8).reverse().filter((r) => r.verdict !== 'gone'), gone: this.goneNow,
     };
   }
 
@@ -135,9 +148,7 @@ export class Review {
     if (/^wb/.test(sku)) {
       const nm = sku.slice(2);
       await this.page.goto(this.info[sku]?.url || `https://www.wildberries.ru/catalog/${nm}/detail.aspx`, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
-      await this.overlay();
-      setTimeout(() => this.overlay(), 1500);
-      return;
+      return this.afterOpen();
     }
     // Настоящая ссылка на карточку, если известна; короткую /product/SKU/ Ozon перекидывает в поиск —
     // тогда находим карточку в выдаче и открываем её.
@@ -151,9 +162,23 @@ export class Review {
         .find((h) => new RegExp(`[-/]${s}/?(\\?|$)`).test(h.split('?')[0] + (h.includes('?') ? '?' : ''))), sku).catch(() => null);
       if (href) await this.page.goto(new URL(href, 'https://www.ozon.ru').href, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
     }
+    return this.afterOpen();
+  }
+
+  // Карточка открылась или её больше нет? Ждём до ~8 с, пока сайт дорисует страницу. true — карточки нет.
+  async afterOpen() {
+    this.goneNow = false;
+    let st = 'wait';
+    for (let i = 0; i < 16 && st === 'wait'; i++) {
+      const r = await this.page.evaluate(() => ({ text: document.body?.innerText || '', title: Boolean(document.querySelector('h1')) })).catch(() => null);
+      if (r) st = pageState(r.text, r.title);
+      if (st === 'wait') await sleep(500);
+    }
+    this.goneNow = st === 'gone';
     await this.overlay();
-    // Ozon дорисовывает страницу — повторим полосу, если её стёрли.
-    setTimeout(() => this.overlay(), 1500);
+    // Сайт дорисовывает страницу — повторим полосу, если её стёрли.
+    if (!this.goneNow) setTimeout(() => this.overlay(), 1500);
+    return this.goneNow;
   }
 
   // Ждём клавишу (ручной режим) или интервал (авто). Возвращает 'copy' | 'not' | 'back' | 'stop' | 'auto'.
@@ -198,9 +223,17 @@ export class Review {
 
   async loop() {
     const s = this.state;
+    let dir = 1; // куда идём: вперёд или назад (← пропускает удалённые и назад)
     while (s.running && s.i < s.queue.length) {
-      await this.show();
+      if (await this.show()) {
+        // Карточки нет: «удалена», без вопроса. Решения Марка по ней не нужны.
+        if (!s.results.some((r) => r.sku === s.queue[s.i] && r.verdict === 'gone')) await this.record(s.queue[s.i], 'gone');
+        await sleep(1200);
+        if (dir < 0 && s.i > 0) s.i--; else { dir = 1; s.i++; }
+        continue;
+      }
       const v = await this.wait();
+      dir = v === 'back' ? -1 : 1;
       if (!s.running || v === 'stop') break;
       if (v === 'resume') continue; // после паузы — та же карточка ещё раз
       if (v === 'back') { s.i = Math.max(0, s.i - 1); continue; }

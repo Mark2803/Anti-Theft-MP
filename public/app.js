@@ -647,9 +647,9 @@ async function rvRefresh() {
   $('#rv-pause').hidden = !r.running || r.mode !== 'auto';
   $('#rv-stop').hidden = !r.running;
   $('#rv-status').textContent = r.running
-    ? `Идёт проверка: ${r.n} из ${r.total} (SKU ${r.current})${r.paused ? ' — пауза' : ''} · копий: ${r.copies}, не копий: ${r.notCopies}`
-    : r.finishedAt ? `Проверка закончена${r.error ? ` (${r.error})` : ''}: копий ${r.copies}, не копий ${r.notCopies}.` : '';
-  $('#rv-results').innerHTML = r.results.map((x) => `<li class="${x.verdict === 'not' ? 'not' : ''}" title="${esc(x.note || x.error || '')}">${esc(x.sku)} — ${x.verdict === 'not' ? 'не копия' : 'копия'}${x.fix ? ' (исправлено)' : ''}${x.error ? ' ⚠' : ''}</li>`).join('');
+    ? `Идёт проверка: ${r.n} из ${r.total} (SKU ${r.current})${r.paused ? ' — пауза' : ''} · копий: ${r.copies}, не копий: ${r.notCopies}${r.gone ? `, карточек уже нет (пропущены, отмечены «удалена»): ${r.gone}` : ''}`
+    : r.finishedAt ? `Проверка закончена${r.error ? ` (${r.error})` : ''}: копий ${r.copies}, не копий ${r.notCopies}${r.gone ? `, карточек уже нет на сайте — ${r.gone} (перенесены в «Удалены»)` : ''}.` : '';
+  $('#rv-results').innerHTML = r.results.map((x) => `<li class="${x.verdict === 'not' ? 'not' : x.verdict === 'gone' ? 'gone' : ''}" title="${esc(x.note || x.error || '')}">${esc(x.sku)} — ${x.verdict === 'not' ? 'не копия' : x.verdict === 'gone' ? 'карточки уже нет' : 'копия'}${x.fix ? ' (исправлено)' : ''}${x.error ? ' ⚠' : ''}</li>`).join('');
   return r;
 }
 if (PC) {

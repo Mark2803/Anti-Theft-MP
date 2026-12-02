@@ -134,6 +134,11 @@ const review = new Review({
   setVerdict: async (sku, verdict) => {
     const cfg = loadConfig();
     const cur = review.info[sku];
+    // Карточки больше нет на сайте — та же отметка, что ставит ежедневная перепроверка: «Удалена» (02.12.2026).
+    if (verdict === 'gone') {
+      await serverCall(cfg, '/api/agent/ozon/recheck', 'POST', { sku, check: { exists: false } });
+      return;
+    }
     // «Копия» не понижает уже поданную жалобу; «Не копия» — всегда «Не копия».
     if (verdict === 'copy' && cur && cur.status !== 'new' && cur.status !== 'dismissed') return;
     await serverCall(cfg, `/api/ozon/suspects/${sku}`, 'PATCH', { status: verdict === 'copy' ? 'confirmed' : 'dismissed', note: verdict === 'copy' ? (cur?.note || '') : (cur?.note ? cur.note : 'Проверено глазами: не копия') });

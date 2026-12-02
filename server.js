@@ -174,7 +174,7 @@ async function agentApi(req, res, op) {
       if (!isObj(b.originals)) return fail(res, 400, 'BAD', 'Нет данных');
       await repo.saveOriginals(b.originals); return send(res, 200, { ok: true });
     case 'recheck':
-      if (!/^\d{5,12}$/.test(String(b.sku)) || !isObj(b.check)) return fail(res, 400, 'BAD', 'Нет данных');
+      if (!/^(?:wb)?\d{5,12}$/.test(String(b.sku)) || !isObj(b.check)) return fail(res, 400, 'BAD', 'Нет данных');
       return send(res, 200, { suspect: await repo.recheck(String(b.sku), b.check, Number(b.minPhoto) || 60) });
     case 'suspects':
       if (!isObj(b.suspect) || !/^(?:wb)?\d{5,12}$/.test(String(b.suspect.sku))) return fail(res, 400, 'BAD', 'Нет данных');

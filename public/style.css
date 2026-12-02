@@ -274,3 +274,4 @@ details.fold.danger .s-title { color: var(--red); }
 .more-bar { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 12px 0 2px; }
 .more-bar .hint { margin-right: 6px; }
 #finds-toggle[aria-expanded="false"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent-ink); }
+.rv-results li.gone { background: #eceff4; color: var(--muted); }
