@@ -211,20 +211,22 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (p === '/api/pc/run' && req.method === 'POST') return send(res, 200, { ok: startScan() });
-    if (p === '/api/pc/wb/status') return send(res, 200, { running: Boolean(scanRunning(PATHS.lockWb)), ozonRunning: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.logWb) });
+    if (p === '/api/pc/wb/status') return send(res, 200, { running: Boolean(scanRunning(PATHS.lockWb)), ozonRunning: Boolean(scanRunning(PATHS.lock)), log: tail(PATHS.logWb), schedule: cfg.scheduleWb, task: await scheduleInfo('wb') });
     if (p === '/api/pc/wb/run' && req.method === 'POST') return send(res, 200, { ok: startWb(), ozonRunning: Boolean(scanRunning(PATHS.lock)) });
     if (p === '/api/pc/wb/stop' && req.method === 'POST') return send(res, 200, { ok: stopWb() });
     if (p === '/api/pc/stop' && req.method === 'POST') return send(res, 200, { ok: stopScan() });
     if (p === '/api/pc/force-stop' && req.method === 'POST') return send(res, 200, { ok: await forceStop(cfg) });
     if (p === '/api/pc/schedule' && req.method === 'POST') {
       let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
-      const time = String(b.time || cfg.schedule.time);
+      const kind = b.kind === 'wb' ? 'wb' : 'ozon'; // у робота Wildberries своё расписание (02.12.2026)
+      const key = kind === 'wb' ? 'scheduleWb' : 'schedule';
+      const time = String(b.time || cfg[key].time);
       try {
-        if (b.enabled) await setSchedule(time); else await removeSchedule();
+        if (b.enabled) await setSchedule(time, kind); else await removeSchedule(kind);
       } catch (e) { return send(res, 400, { error: e.message }); }
-      cfg.schedule = { enabled: Boolean(b.enabled), time };
+      cfg[key] = { enabled: Boolean(b.enabled), time };
       saveConfig(cfg);
-      return send(res, 200, { ok: true, task: await scheduleInfo() });
+      return send(res, 200, { ok: true, task: await scheduleInfo(kind) });
     }
     // Ключ ИИ для спорных фото — хранится только в config.json на этом компьютере.
     if (p === '/api/pc/ai-key' && req.method === 'POST') {

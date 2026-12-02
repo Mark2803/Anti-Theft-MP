@@ -144,6 +144,10 @@ function render() {
   $('#sku-txt').textContent = mp === 'wb' ? 'Артикулы копий (TXT)' : 'SKU копий (TXT)';
   $('#sku-txt').title = `${mp === 'wb' ? 'Артикулы ВБ' : 'SKU Ozon'} через пробел, не больше 1000 символов в файле`;
   showFinds();
+  // Тексты, которые зависят от вкладки.
+  $('#add-sku-label').textContent = mp === 'wb' ? 'Артикул копии на Wildberries' : 'SKU копии';
+  $('#add-hint').textContent = mp === 'wb' ? 'Копия попадёт в «Подать жалобу». Удалена ли она, на Wildberries пока отмечаете вы (кнопками на карточке).' : 'Робот будет каждый день проверять эту карточку: удалена или ещё висит.';
+  $('#reset-sub').textContent = `Сбросить всё найденное на ${MP_NAME[mp]} (настройки останутся)`;
   renderList();
   renderSettings();
   renderWb();
@@ -370,12 +374,17 @@ $('#wb-settings').addEventListener('submit', async (e) => {
   };
   try { await api('ozon/settings', { method: 'PUT', body: JSON.stringify({ ...state.settings, wb }) }); delete f.dataset.dirty; toast('Настройки Wildberries сохранены'); await load(); } catch (err) { toast(err.message); }
 });
+let wbFirst = true;
 async function wbRefresh() {
   const s = await api('pc/wb/status');
   $('#wb-state').textContent = s.running ? 'Идёт поиск' : s.ozonRunning ? 'Идёт прогон Ozon — ВБ можно запустить после него' : 'Робот не работает';
   $('#wb-state').closest('.state').classList.toggle('on', s.running);
   $('#wb-run').disabled = s.running || s.ozonRunning;
   $('#wb-stop').hidden = !s.running;
+  // Расписание ВБ — как у Ozon (02.12.2026).
+  if (wbFirst && s.schedule) { $('#wb-sch-on').checked = s.schedule.enabled; $('#wb-sch-time').value = s.schedule.time; wbFirst = false; }
+  const t = s.task || {};
+  $('#wb-sch-info').textContent = t.error ? `Расписание недоступно: ${t.error}` : !t.exists ? 'Расписание выключено.' : `Расписание включено. Следующий запуск: ${t.next || '—'}${t.last ? ` · прошлый: ${t.last}` : ''}`;
   const l = $('#wb-log');
   if (!l.hidden) { const end = l.scrollTop + l.clientHeight >= l.scrollHeight - 20; l.textContent = s.log || 'Журнал пуст.'; if (end) l.scrollTop = l.scrollHeight; }
   return s;
@@ -540,7 +549,7 @@ function toggleRuns(box, kind) {
 }
 $('#show-runs').addEventListener('click', () => toggleRuns($('#runs'), 'ozon'));
 $('#wb-show-runs').addEventListener('click', () => toggleRuns($('#wb-runs'), 'wb'));
-$('#go-reset').addEventListener('click', () => { const d = $('#reset-box'); d.open = true; d.scrollIntoView({ behavior: 'smooth' }); });
+for (const id of ['#go-reset', '#wb-go-reset']) $(id).addEventListener('click', () => { const d = $('#reset-box'); d.open = true; d.scrollIntoView({ behavior: 'smooth' }); });
 
 $('#show-log').addEventListener('click', async () => {
   const l = $('#log');
@@ -551,13 +560,15 @@ $('#show-log').addEventListener('click', async () => {
 
 $('#settings').addEventListener('input', (e) => { e.currentTarget.dataset.dirty = '1'; });
 $('#resetAll').addEventListener('click', async () => {
-  const keepOriginals = $('#resetKeepOriginals').checked;
-  if (!confirm(`Стереть все найденные копии, магазины, историю прогонов и журнал${keepOriginals ? '' : ' и свои карточки'}? Настройки останутся.`)) return;
+  // Сбрасывается только маркетплейс открытой вкладки (02.12.2026).
+  const keepOriginals = mp === 'wb' || $('#resetKeepOriginals').checked;
+  const what = mp === 'wb' ? 'все найденные копии Wildberries и историю поисков ВБ? Находки Ozon и настройки останутся.' : `все найденные копии Ozon, магазины, историю прогонов и журнал${keepOriginals ? '' : ' и свои карточки'}? Находки Wildberries и настройки останутся.`;
+  if (!confirm(`Стереть ${what}`)) return;
   const word = prompt('Чтобы подтвердить, напишите слово СБРОС');
   if ((word || '').trim().toUpperCase() !== 'СБРОС') { toast('Сброс отменён'); return; }
   try {
-    await api('ozon/reset', { method: 'POST', body: JSON.stringify({ confirm: 'СБРОС', keepOriginals }) });
-    toast('Всё сброшено. Запустите проверку — робот начнёт с нуля.');
+    await api('ozon/reset', { method: 'POST', body: JSON.stringify({ confirm: 'СБРОС', keepOriginals, mp }) });
+    toast(`${MP_NAME[mp]}: всё сброшено. Запустите поиск — робот начнёт с нуля.`);
     await load();
   } catch (e) { toast(e.message); }
 });
@@ -584,8 +595,8 @@ $('#add').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.currentTarget;
   try {
-    await api('ozon/suspects', { method: 'POST', body: JSON.stringify({ sku: f.elements.sku.value.trim(), originalSku: f.elements.originalSku.value, title: f.elements.title.value }) });
-    f.reset(); toast('Добавлено. Робот проверит её при следующем прогоне.'); view = 'complain'; await load();
+    await api('ozon/suspects', { method: 'POST', body: JSON.stringify({ mp, sku: f.elements.sku.value.trim(), originalSku: f.elements.originalSku.value, title: f.elements.title.value }) });
+    f.reset(); toast(mp === 'wb' ? 'Добавлено в «Подать жалобу».' : 'Добавлено. Робот проверит её при следующем прогоне.'); view = 'complain'; await load();
   } catch (err) { toast(err.message); }
 });
 
@@ -614,6 +625,16 @@ if (PC) {
   });
   $('#pc-stop').addEventListener('click', async () => { if (confirm('Остановить прогон? Уже найденное сохранится.')) { await api('pc/stop', { method: 'POST', body: '{}' }); setTimeout(() => pcRefresh().catch(() => {}), 2000); } });
   $('#pc-check').addEventListener('click', async () => { $('#pc-msg').textContent = 'Проверяю…'; const r = await api('pc/check', { method: 'POST', body: '{}' }); $('#pc-msg').textContent = r.text; });
+  // Робот Wildberries: те же кнопки, что у Ozon (02.12.2026).
+  $('#wb-kill').addEventListener('click', async () => {
+    if (!confirm('Завершить поиск принудительно? Робот и его окно Chrome закроются сразу. Уже найденное сохранится.')) return;
+    try { await api('pc/force-stop', { method: 'POST', body: '{}' }); toast('Поиск завершён принудительно. Можно запускать заново.'); } catch (e) { toast(e.message); }
+    setTimeout(() => wbRefresh().catch(() => {}), 1500);
+  });
+  $('#wb-check').addEventListener('click', async () => { $('#wb-msg').textContent = 'Проверяю…'; const r = await api('pc/check', { method: 'POST', body: '{}' }); $('#wb-msg').textContent = r.text; });
+  $('#wb-sch-save').addEventListener('click', async () => {
+    try { await api('pc/schedule', { method: 'POST', body: JSON.stringify({ kind: 'wb', enabled: $('#wb-sch-on').checked, time: $('#wb-sch-time').value }) }); toast('Расписание Wildberries сохранено'); await wbRefresh(); } catch (e) { $('#wb-sch-info').textContent = e.message; }
+  });
   $('#pc-sch-save').addEventListener('click', async () => {
     try { await api('pc/schedule', { method: 'POST', body: JSON.stringify({ enabled: $('#pc-sch-on').checked, time: $('#pc-sch-time').value }) }); toast('Расписание сохранено'); await pcRefresh(); } catch (e) { $('#pc-sch-info').textContent = e.message; }
   });

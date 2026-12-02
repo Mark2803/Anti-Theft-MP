@@ -303,13 +303,24 @@ const server = http.createServer(async (req, res) => {
         if (scanRunning() || (saved.running && Date.now() - (saved.at || 0) < 180_000)) return fail(res, 409, 'BUSY', 'Сейчас идёт прогон — дождитесь конца или остановите его');
         const backup = path.join(DIR, `backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
         mkdirSync(backup, { recursive: true });
-        const names = ['suspects', 'seen', 'sellers', 'runs', ...(b.keepOriginals === false ? ['originals'] : [])];
+        // Сброс — своего маркетплейса (02.12.2026, просьба Марка «одинаково на Ozon и ВБ»): вкладка Ozon стирает находки,
+        // память, магазины и прогоны Ozon; вкладка ВБ — находки, память и прогоны ВБ. Другой маркетплейс не трогается.
+        const wb = b.mp === 'wb';
+        const isWbKey = (k) => /^wb/.test(k);
+        const keepOther = {
+          suspects: (all) => Object.fromEntries(Object.entries(all || {}).filter(([k, v]) => (wb ? !(isWbKey(k) || v?.mp === 'wb') : isWbKey(k) || v?.mp === 'wb'))),
+          seen: (all) => Object.fromEntries(Object.entries(all || {}).filter(([k]) => (wb ? !isWbKey(k) : isWbKey(k)))),
+          runs: (all) => (all || []).filter((r) => (wb ? !/Wildberries/.test(r?.where || '') : /Wildberries/.test(r?.where || ''))),
+          sellers: () => ({}),
+          originals: () => ({}),
+        };
+        const names = wb ? ['suspects', 'seen', 'runs'] : ['suspects', 'seen', 'sellers', 'runs', ...(b.keepOriginals === false ? ['originals'] : [])];
         for (const n of names) {
           if (existsSync(FILES[n])) copyFileSync(FILES[n], path.join(backup, path.basename(FILES[n])));
-          await update(FILES[n], n === 'runs' ? [] : {}, () => (n === 'runs' ? [] : {}));
+          await update(FILES[n], n === 'runs' ? [] : {}, (cur) => keepOther[n](cur));
         }
         writeFileSync(FILES.run, JSON.stringify({ running: false }));
-        writeFileSync(FILES.log, '');
+        if (!wb) writeFileSync(FILES.log, '');
         return send(res, 200, { ok: true, cleared: names, backup: path.basename(backup) });
       }
 
@@ -343,12 +354,15 @@ const server = http.createServer(async (req, res) => {
       // Добавить копию вручную (нашли сами): робот будет её перепроверять.
       if (p === '/api/ozon/suspects' && req.method === 'POST') {
         const b = await readBody(req);
-        const sku = String(b.sku || '').trim(); const orig = String(b.originalSku || '').trim();
-        if (!/^\d{5,12}$/.test(sku) || !/^\d{5,12}$/.test(orig)) return fail(res, 400, 'BAD_SKU', 'Нужны SKU копии и SKU своего оригинала (только цифры)');
+        const nm = String(b.sku || '').trim().replace(/^wb/i, ''); const orig = String(b.originalSku || '').trim();
+        const wb = b.mp === 'wb'; // копия на Wildberries (02.12.2026): ключ wb<артикул>, как у находок робота ВБ
+        if (!/^\d{5,12}$/.test(nm) || !/^\d{5,12}$/.test(orig)) return fail(res, 400, 'BAD_SKU', `Нужны ${wb ? 'артикул копии ВБ' : 'SKU копии'} и SKU своего оригинала (только цифры)`);
+        const sku = wb ? `wb${nm}` : nm;
         await update(FILES.suspects, {}, (all) => {
           if (all[sku]) throw Object.assign(new Error('Эта карточка уже в списке'), { status: 409 });
           const s = newSuspect({ sku, source: 'добавлена вручную', match: { photo: 0, text: 0 }, product: { title: String(b.title || '').slice(0, 300) }, original: { sku: orig } });
           s.status = 'confirmed'; s.lastCheckAt = '';
+          if (wb) Object.assign(s, { mp: 'wb', nm, url: `https://www.wildberries.ru/catalog/${nm}/detail.aspx` });
           all[sku] = s;
         });
         return send(res, 200, { ok: true });

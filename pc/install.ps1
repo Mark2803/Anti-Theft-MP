@@ -101,6 +101,7 @@ function Write-Vbs($file, $script, $wait) {
 }
 Write-Vbs 'start.vbs' 'pc\agent.js' 'False'
 Write-Vbs 'run-scan.vbs' 'pc\scan-pc.js' 'True'
+Write-Vbs 'run-wb.vbs' 'pc\scan-wb-pc.js' 'True'
 $Wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $StartVbs = Join-Path $Root 'start.vbs'
 

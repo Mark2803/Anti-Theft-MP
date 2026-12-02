@@ -32,6 +32,8 @@ export function loadConfig() {
     // Ключ Claude API для ИИ-проверки спорных фото (необязательно). Можно и переменной ANTHROPIC_API_KEY.
     aiKey: c.aiKey || '',
     schedule: { enabled: Boolean(c.schedule?.enabled), time: /^\d{2}:\d{2}$/.test(c.schedule?.time || '') ? c.schedule.time : '21:00' },
+    // Расписание робота Wildberries (02.12.2026) — отдельное, по умолчанию через 3 часа после Ozon.
+    scheduleWb: { enabled: Boolean(c.scheduleWb?.enabled), time: /^\d{2}:\d{2}$/.test(c.scheduleWb?.time || '') ? c.scheduleWb.time : '00:00' },
   };
 }
 
