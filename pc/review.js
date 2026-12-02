@@ -1,4 +1,4 @@
-// «Проверка глазами»: робот по очереди открывает карточки Ozon в отдельном окне Chrome,
+// «Проверка глазами»: робот по очереди открывает карточки Ozon и Wildberries (02.12.2026) в отдельном окне Chrome,
 // а сверху на карточке показывает полосу: проверяемый SKU (крупно), чей это оригинал,
 // совпадение, мини-фото «моё — копия» и клавиши. Марк решает, копия это или нет.
 //
@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Полоса поверх карточки Ozon. Выполняется внутри страницы Ozon.
+// Полоса поверх карточки Ozon или Wildberries. Выполняется внутри страницы маркетплейса.
 function renderOverlay(d) {
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let el = document.getElementById('antivor-ov');
@@ -30,20 +30,20 @@ function renderOverlay(d) {
     }, true);
     el.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) window.antivorKey?.(b.dataset.k); });
   }
-  const wrong = !location.pathname.includes(d.sku);
+  const wrong = !location.pathname.includes(d.id);
   const img = (u, t) => (u ? `<figure style="margin:0;text-align:center"><img src="${esc(u)}" style="height:74px;width:56px;object-fit:cover;border-radius:6px;background:#fff"><figcaption style="font-size:11px;opacity:.8">${t}</figcaption></figure>` : '');
   const btn = (k, t, bg) => `<button data-k="${k}" style="font:600 14px system-ui;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;background:${bg};color:#fff">${t}</button>`;
   const recent = d.paused && d.recent?.length
     ? `<div style="flex-basis:100%;background:#0b2a4a;border-radius:8px;padding:8px 10px;margin-top:4px">
         <b>Пауза.</b> Пролистанные как «копия» — отметьте ошибочные:
-        ${d.recent.map((r) => `<span style="display:inline-flex;gap:6px;align-items:center;margin:4px 10px 0 0;padding:4px 8px;border-radius:6px;background:${r.verdict === 'not' ? '#3a1d24' : '#123a2a'}">SKU ${esc(r.sku)} — ${r.verdict === 'not' ? 'не копия' : 'копия'}${r.verdict === 'not' ? '' : ` <button data-k="undo:${esc(r.sku)}" style="font:12px system-ui;border:0;border-radius:6px;padding:3px 8px;cursor:pointer;background:#d6243a;color:#fff">Не копия (ошибочно)</button>`}</span>`).join('')}
+        ${d.recent.map((r) => `<span style="display:inline-flex;gap:6px;align-items:center;margin:4px 10px 0 0;padding:4px 8px;border-radius:6px;background:${r.verdict === 'not' ? '#3a1d24' : '#123a2a'}">${/^wb/.test(r.sku) ? `ВБ ${esc(r.sku.slice(2))}` : `SKU ${esc(r.sku)}`} — ${r.verdict === 'not' ? 'не копия' : 'копия'}${r.verdict === 'not' ? '' : ` <button data-k="undo:${esc(r.sku)}" style="font:12px system-ui;border:0;border-radius:6px;padding:3px 8px;cursor:pointer;background:#d6243a;color:#fff">Не копия (ошибочно)</button>`}</span>`).join('')}
       </div>`
     : '';
   el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#001a34;color:#fff;font:15px/1.35 system-ui,sans-serif;padding:10px 16px;box-shadow:0 4px 18px rgba(0,0,0,.45);display:flex;gap:14px;align-items:center;flex-wrap:wrap';
   el.innerHTML = `
     <div style="font:700 13px system-ui;opacity:.85">АНТИВОР · проверка ${d.n} из ${d.total}${d.mode === 'auto' ? ` · авто, ${d.interval} с` : ' · ручная'}</div>
-    <div style="background:#ffd400;color:#001a34;font:800 26px system-ui;padding:4px 14px;border-radius:10px;letter-spacing:.5px">SKU ${esc(d.sku)}</div>
-    ${wrong ? '<div style="background:#d6243a;padding:4px 10px;border-radius:8px;font-weight:700">⚠ Ozon открыл другую карточку — проверьте адрес</div>' : ''}
+    <div style="background:#ffd400;color:#001a34;font:800 26px system-ui;padding:4px 14px;border-radius:10px;letter-spacing:.5px">${d.wb ? `ВБ ${esc(d.id)}` : `SKU ${esc(d.sku)}`}</div>
+    ${wrong ? `<div style="background:#d6243a;padding:4px 10px;border-radius:8px;font-weight:700">⚠ ${d.wb ? 'Wildberries' : 'Ozon'} открыл другую карточку — проверьте адрес</div>` : ''}
     <div style="display:flex;gap:6px">${img(d.mine, 'моё')}${img(d.theirs, 'копия')}</div>
     <div style="min-width:220px;max-width:420px">
       <div>${d.known ? `Оригинал: <b>${esc(d.originalSku)}</b> · фото <b>${d.photo} %</b> · текст <b>${d.text} %</b>` : '<b>Этого SKU нет в списке найденных</b>'}</div>
@@ -104,8 +104,8 @@ export class Review {
 
   async start({ skus, mode = 'manual', interval = 2, info = {} }) {
     if (this.state.running) throw new Error('Проверка уже идёт');
-    const queue = [...new Set((skus || []).map((x) => String(x).trim()).filter((x) => /^\d{5,12}$/.test(x)))];
-    if (!queue.length) throw new Error('Нет SKU для проверки (только цифры, по одному в строке)');
+    const queue = [...new Set((skus || []).map((x) => String(x).trim()).filter((x) => /^(?:wb)?\d{5,12}$/.test(x)))];
+    if (!queue.length) throw new Error('Нет SKU для проверки (только цифры, по одному в строке; артикул ВБ — с приставкой wb)');
     this.reset();
     Object.assign(this.state, { running: true, mode: mode === 'auto' ? 'auto' : 'manual', interval: Math.min(30, Math.max(0.5, Number(interval) || 2)), queue });
     this.info = info;
@@ -118,7 +118,7 @@ export class Review {
     const s = this.state; const sku = s.queue[s.i]; const x = this.info[sku] || {};
     const done = new Map(s.results.map((r) => [r.sku, r.verdict]));
     return {
-      sku, n: s.i + 1, total: s.queue.length, mode: s.mode, interval: s.interval, paused: s.paused,
+      sku, wb: /^wb/.test(sku), id: sku.replace(/^wb/, ''), n: s.i + 1, total: s.queue.length, mode: s.mode, interval: s.interval, paused: s.paused,
       known: Boolean(this.info[sku]), originalSku: x.originalSku, photo: x.photoPercent ?? 0, text: x.textPercent ?? 0,
       seller: x.seller, mine: x.pair?.mine, theirs: x.pair?.theirs || x.image, status: done.has(sku) ? (done.get(sku) === 'copy' ? 'отмечена: копия' : 'отмечена: не копия') : x.statusText,
       recent: s.results.slice(-8).reverse(),
@@ -131,6 +131,14 @@ export class Review {
 
   async show() {
     const sku = this.state.queue[this.state.i];
+    // Wildberries: карточка открывается прямо по артикулу.
+    if (/^wb/.test(sku)) {
+      const nm = sku.slice(2);
+      await this.page.goto(this.info[sku]?.url || `https://www.wildberries.ru/catalog/${nm}/detail.aspx`, { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {});
+      await this.overlay();
+      setTimeout(() => this.overlay(), 1500);
+      return;
+    }
     // Настоящая ссылка на карточку, если известна; короткую /product/SKU/ Ozon перекидывает в поиск —
     // тогда находим карточку в выдаче и открываем её.
     const known = this.info[sku]?.url;

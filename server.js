@@ -139,7 +139,7 @@ async function ozonState() {
   const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
   const keys = await readAiKeys();
   const ai = { providers: Object.fromEntries(PROVIDER_IDS.map((id) => [id, { ...PROVIDERS[id], set: Boolean(keys[id]?.key), tail: keys[id]?.key ? keys[id].key.slice(-4) : '', folder: keys[id]?.folder || '' }])) };
-  return { today: mskDate(), version: APP_VERSION, ai, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), suspects, originals, runs, run, statuses: STATUSES };
+  return { today: mskDate(), version: APP_VERSION, ai, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), summaryByMp: { ozon: summarize(suspects.filter((x) => x.mp !== 'wb')), wb: summarize(suspects.filter((x) => x.mp === 'wb')) }, suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
@@ -361,8 +361,11 @@ const server = http.createServer(async (req, res) => {
 
       if (p === '/api/ozon/export.csv' && req.method === 'GET') {
         const st = url.searchParams.get('view') || 'all';
-        const list = exportList(await readJson(FILES.suspects, {}), st);
-        return send(res, 200, suspectsCsv(list), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="antivor-ozon-${st}-${mskDate()}.csv"` });
+        // mp=ozon / mp=wb — только находки этого маркетплейса (вкладка страницы); без mp — все.
+        const mp = url.searchParams.get('mp');
+        let list = exportList(await readJson(FILES.suspects, {}), st);
+        if (mp === 'wb' || mp === 'ozon') list = list.filter((x) => (x.mp === 'wb') === (mp === 'wb'));
+        return send(res, 200, suspectsCsv(list), 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="antivor-${mp === 'wb' ? 'wb' : 'ozon'}-${st}-${mskDate()}.csv"` });
       }
 
       // SKU копий в TXT (через пробел, не больше SKU_TXT_LIMIT символов в файле).

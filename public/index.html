@@ -19,40 +19,46 @@
 </div>
 
 <header class="top">
-  <div class="brand"><div class="mark" aria-hidden="true"></div><div><b>Антивор</b><span>Менеджмент · поиск копий карточек</span></div></div>
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="ozon" aria-selected="true">Ozon</button>
-    <button role="tab" data-tab="wb" aria-selected="false">Wildberries</button>
+  <div class="brand"><div class="mark" aria-hidden="true"></div><div><b>Антивор</b><span>Поиск копий ваших карточек</span></div></div>
+  <nav class="tabs" role="tablist" aria-label="Маркетплейс">
+    <button role="tab" data-tab="ozon" aria-selected="true"><i class="dot ozon" aria-hidden="true"></i>Ozon</button>
+    <button role="tab" data-tab="wb" aria-selected="false"><i class="dot wb" aria-hidden="true"></i>Wildberries</button>
   </nav>
 </header>
 
-<main id="ozon" class="panel">
-  <section class="cards" id="sum"></section>
+<main class="panel">
+  <section class="cards" id="sum" aria-label="Сводка"></section>
 
-  <section class="box run">
-    <div id="run-info"></div>
+  <!-- Робот Ozon: итог прогона, запуск, расписание -->
+  <section class="box run" data-mp-only="ozon">
+    <div class="box-head">
+      <div><h2>Робот Ozon</h2><p class="sub">Ищет копии через поиск по фото Ozon и следит, удалены ли они после жалоб</p></div>
+      <div class="row">
+        <button id="show-log" class="ghost">Журнал прогона</button>
+        <button id="show-runs" class="ghost">История прогонов</button>
+        <button id="go-reset" class="ghost">Начать заново…</button>
+      </div>
+    </div>
+    <div id="run-info" class="run-info"></div>
     <div class="row">
-      <button id="run-now" class="blue">Запустить проверку сейчас</button>
+      <button id="run-now" class="blue big">Запустить проверку сейчас</button>
       <span id="pc-hint" class="row" hidden>
-        <a class="blue btn" href="antivor://run">Запустить робота на компьютере</a>
+        <a class="blue btn big" href="antivor://run">Запустить робота на компьютере</a>
         <a class="ghost btn" href="antivor://open">Открыть приложение «Антивор»</a>
         <span class="hint">Работает на компьютере, где установлено приложение «Антивор» (браузер спросит, открыть ли его). Там же расписание.</span>
       </span>
-      <button id="show-log" class="ghost">Журнал прогона</button>
-      <button id="show-runs" class="ghost">История прогонов</button>
-      <button id="go-reset" class="ghost">Начать заново…</button>
     </div>
     <div id="pc-box" class="pc-box" hidden>
       <h3>Робот на этом компьютере</h3>
       <div class="row">
-        <b id="pc-state">…</b>
+        <span class="state"><i class="led" aria-hidden="true"></i><b id="pc-state">…</b></span>
         <button id="pc-run" class="blue">Запустить сейчас</button>
         <button id="pc-stop" class="red" hidden>Остановить</button>
         <button id="pc-kill" class="ghost" title="Если прогон завис или кнопка «Остановить» не помогает">Завершить принудительно</button>
         <button id="pc-check" class="ghost">Проверить связь с сервером</button>
       </div>
       <p id="pc-msg" class="hint"></p>
-      <div class="row">
+      <div class="row sched">
         <label class="check"><input type="checkbox" id="pc-sch-on"> Запускать каждый день в</label>
         <input type="time" id="pc-sch-time" value="21:00" class="time">
         <button id="pc-sch-save" class="ghost">Сохранить расписание</button>
@@ -60,33 +66,57 @@
       <p id="pc-sch-info" class="hint"></p>
       <p class="hint">Во время прогона открывается отдельное окно Chrome — его можно свернуть, но не закрывать. Если Ozon попросит проверку «я не робот», прозвучит сигнал: пройдите её в этом окне, робот продолжит сам. Расписание срабатывает, только когда вы вошли в Windows; пропущенный запуск — при включении компьютера.</p>
     </div>
-    <pre id="log" hidden></pre>
-    <div id="runs" hidden></div>
+    <pre id="log" class="log" hidden></pre>
+    <div id="runs" class="runs" hidden></div>
   </section>
 
-
-  <section class="box">
-    <div class="list-head">
-      <div class="chips" id="views" role="group" aria-label="Что показать">
-        <button data-view="todo" aria-pressed="true">Проверить</button>
-        <button data-view="disputed" aria-pressed="false">Спорные</button>
-        <button data-view="complain" aria-pressed="false">Подать жалобу</button>
-        <button data-view="hanging" aria-pressed="false">Висят после жалобы</button>
-        <button data-view="removed" aria-pressed="false">Удалены</button>
-        <button data-view="all" aria-pressed="false">Все</button>
-        <button data-view="dismissed" aria-pressed="false">Не копии</button>
-        <button data-view="archive" aria-pressed="false">Архив</button>
-        <span class="sep" aria-hidden="true"></span>
-        <button data-view="shops" aria-pressed="false">Магазины</button>
-        <button data-view="journal" aria-pressed="false">Журнал событий</button>
+  <!-- Робот Wildberries: то же самое для ВБ -->
+  <section class="box run" data-mp-only="wb" hidden>
+    <div class="box-head">
+      <div><h2>Робот Wildberries</h2><p class="sub">Загружает ваши фото в поиск по фото ВБ и сверяет выдачу нейросетью</p></div>
+      <div class="row">
+        <button id="wb-show-log" class="ghost" type="button">Журнал прогона</button>
+        <button id="wb-show-runs" class="ghost" type="button">История прогонов</button>
       </div>
+    </div>
+    <div id="wb-run-info" class="run-info"></div>
+    <div id="wb-pc" class="pc-box" hidden>
+      <h3>Робот на этом компьютере</h3>
+      <div class="row">
+        <span class="state"><i class="led" aria-hidden="true"></i><b id="wb-state">…</b></span>
+        <button id="wb-run" class="blue" type="button">Искать на Wildberries</button>
+        <button id="wb-stop" class="red" type="button" hidden>Остановить</button>
+      </div>
+      <p class="hint">Откроется отдельное окно Chrome — его можно свернуть, но не закрывать. С прогоном Ozon одновременно не запускается.</p>
+    </div>
+    <p class="hint" id="wb-nopc">Запуск — в окне «Антивор» на компьютере (ярлык на рабочем столе), вкладка «Wildberries».</p>
+    <pre id="wb-log" class="log" hidden></pre>
+    <div id="wb-runs" class="runs" hidden></div>
+  </section>
+
+  <!-- Находки: общий список, на вкладке ВБ — только находки ВБ -->
+  <section class="box finds">
+    <div class="box-head">
+      <div><h2 id="finds-title">Находки</h2><p class="sub" id="view-hint"></p></div>
       <div class="row">
         <input id="q" type="search" placeholder="Найти: SKU, название, продавец" class="search">
         <a id="csv" class="ghost btn" href="#">Скачать список (Excel)</a>
-        <a id="sku-txt" class="ghost btn" href="#" title="SKU копий через пробел, не больше 1000 символов в файле">SKU копий (TXT)</a>
+        <a id="sku-txt" data-mp-only="ozon" class="ghost btn" href="#" title="SKU копий через пробел, не больше 1000 символов в файле">SKU копий (TXT)</a>
       </div>
     </div>
-    <p id="view-hint" class="hint view-hint"></p>
+    <div class="chips" id="views" role="group" aria-label="Что показать">
+      <button data-view="todo" aria-pressed="true">Проверить</button>
+      <button data-view="disputed" aria-pressed="false" data-mp-only="ozon">Спорные</button>
+      <button data-view="complain" aria-pressed="false">Подать жалобу</button>
+      <button data-view="hanging" aria-pressed="false">Висят после жалобы</button>
+      <button data-view="removed" aria-pressed="false">Удалены</button>
+      <button data-view="all" aria-pressed="false">Все</button>
+      <button data-view="dismissed" aria-pressed="false">Не копии</button>
+      <button data-view="archive" aria-pressed="false">Архив</button>
+      <span class="sep" aria-hidden="true"></span>
+      <button data-view="shops" aria-pressed="false" data-mp-only="ozon">Магазины</button>
+      <button data-view="journal" aria-pressed="false">Журнал событий</button>
+    </div>
     <div id="bulk" class="bulk" hidden>
       <label class="check"><input type="checkbox" id="sel-all"> <span id="sel-count">Выбрать все</span></label>
       <div class="row" id="bulk-acts"></div>
@@ -95,12 +125,12 @@
   </section>
 
   <section class="box" id="review-box" hidden>
-    <h3 class="box-title">Проверка глазами</h3>
-    <p class="hint">Робот по очереди откроет карточки Ozon в отдельном окне Chrome. Сверху на карточке — проверяемый SKU, оригинал и мини-фото «моё — копия». Клавиши в окне с карточкой: <b>Y</b> — копия, <b>N</b> — не копия, <b>←</b> — назад, <b>пробел</b> — пауза (в автоматическом режиме), <b>Esc</b> — закончить. Решения сразу сохраняются: «копия» → «Подать жалобу», «не копия» → «Не копии».</p>
+    <div class="box-head"><div><h2>Проверка глазами</h2><p class="sub">Робот показывает карточку — вы отвечаете «копия» или «не копия». Для Ozon и Wildberries</p></div></div>
+    <p class="hint">Робот по очереди откроет карточки (Ozon или Wildberries — с текущей вкладки) в отдельном окне Chrome. Сверху на карточке — проверяемый SKU или артикул ВБ, оригинал и мини-фото «моё — копия». Клавиши в окне с карточкой: <kbd>Y</kbd> — копия, <kbd>N</kbd> — не копия, <kbd>←</kbd> — назад, <kbd>пробел</kbd> — пауза (в автоматическом режиме), <kbd>Esc</kbd> — закончить. Решения сразу сохраняются: «копия» → «Подать жалобу», «не копия» → «Не копии».</p>
     <div class="review-grid">
-      <label>SKU для проверки (по одному в строке)<textarea id="rv-skus" rows="5"></textarea></label>
+      <label>SKU для проверки (по одному в строке; артикулы ВБ — с приставкой wb)<textarea id="rv-skus" rows="5"></textarea></label>
       <div class="review-opts">
-        <button id="rv-fill" class="ghost" type="button">Взять из списка ниже</button>
+        <button id="rv-fill" class="ghost" type="button">Взять из списка выше</button>
         <label class="check"><input type="radio" name="rv-mode" value="manual" checked> Ручной: жду Y или N на каждой</label>
         <label class="check"><input type="radio" name="rv-mode" value="auto"> Автоматический: листать каждые <input id="rv-interval" type="number" min="0.5" max="30" step="0.5" value="2" class="num"> с (пролистанные — копии)</label>
         <div class="row"><button id="rv-start" class="blue" type="button">Начать проверку</button><button id="rv-pause" class="ghost" type="button" hidden>Пауза / дальше</button><button id="rv-stop" class="red" type="button" hidden>Закончить</button></div>
@@ -110,8 +140,10 @@
     <ul id="rv-results" class="rv-results"></ul>
   </section>
 
-  <details class="box">
-    <summary>Добавить копию вручную</summary>
+  <div id="ozon" data-mp-only="ozon">
+
+  <details class="box fold">
+    <summary><span class="s-title">Добавить копию вручную</span><span class="s-sub">Нашли копию сами — робот будет следить за ней</span></summary>
     <form id="add" class="grid3">
       <label>SKU копии<input name="sku" inputmode="numeric" required></label>
       <label>SKU своего оригинала<select name="originalSku" id="add-orig"></select></label>
@@ -121,114 +153,149 @@
     <p class="hint">Робот будет каждый день проверять эту карточку: удалена или ещё висит.</p>
   </details>
 
-  <details class="box">
-    <summary>Свои карточки-оригиналы</summary>
+  <details class="box fold">
+    <summary><span class="s-title">Свои карточки-оригиналы</span><span class="s-sub">С чем робот сравнивает чужие карточки</span></summary>
     <div id="originals" class="originals"></div>
   </details>
 
-  <details class="box">
-    <summary>Настройки робота</summary>
+  <details class="box fold">
+    <summary><span class="s-title">Настройки робота Ozon</span><span class="s-sub">Ваши SKU, поиск по фото, магазины, ИИ, скорость</span></summary>
     <form id="settings" class="settings">
-      <label>Свои SKU Ozon (оригиналы), по одному в строке<textarea name="mySkus" rows="6"></textarea></label>
-      <label>Свои магазины — их товары не копии (часть адреса ozon.ru/seller/…/ или название)<textarea name="mySellers" rows="3"></textarea></label>
-      <label>Группы своих товаров (одинаковые фото, разный вес): строка — SKU через пробел. Робот группирует и сам, здесь — если он ошибся<textarea name="groups" rows="3" placeholder="5001307208 5001307209 5001307210"></textarea></label>
-      <label>Известные нарушители — SKU копий, которые вы нашли сами (через пробел или по одному в строке). Робот каждый прогон пишет, сколько из них нашёл сам, а остальные добавляет и проверяет их магазины<textarea name="knownSkus" rows="3"></textarea></label>
-      <label>Слова для поиска внутри магазина с копиями, по одному в строке (найденное так робот проверяет всегда)<textarea name="shopQueries" rows="3"></textarea></label>
-      <label>Поисковые запросы, по одному в строке (если включён поиск по запросам)<textarea name="queries" rows="5"></textarea></label>
-      <div class="grid3">
-        <label>Каждый день: первые страниц выдачи<input type="number" name="topPages" min="1" max="20"></label>
-        <label>Глубокая порция: страниц в день<input type="number" name="deepPagesPerDay" min="0" max="30"></label>
-        <label>Глубокая порция: дней в круге<input type="number" name="cycleDays" min="1" max="14"></label>
-        <label>Без ИИ: спорное фото считать копией от, %<input type="number" name="minPhoto" min="30" max="100"></label>
-        <label>Порог совпадения описания, %<input type="number" name="minText" min="10" max="100"></label>
-        <label>Предел страниц за прогон<input type="number" name="maxPagesPerRun" min="10" max="2000"></label>
-        <label>Пауза между страницами от, сек<input type="number" name="delayMinSec" min="3" max="120"></label>
-        <label>до, сек<input type="number" name="delayMaxSec" min="3" max="180"></label>
-        <label>Фото группы в поиске (обложка + слайды)<input type="number" name="photoPerSku" min="1" max="10"></label>
-        <label>Кроме обложки — фото за прогон<input type="number" name="photoExtraPerRun" min="0" max="40"></label>
-        <label>Поиск по фото: листать до страниц (по 12 товаров)<input type="number" name="photoResultPages" min="1" max="60"></label>
-        <label>…и остановиться после страниц подряд без похожих<input type="number" name="photoStopEmpty" min="2" max="60"></label>
-        <label>По 2-му, 3-му фото открывать первые N товаров<input type="number" name="photoDeepTop" min="0" max="10"></label>
-        <label>Магазин вора: страниц при проверке<input type="number" name="shopMaxPages" min="1" max="60"></label>
-        <label>Поиск внутри магазина: страниц на слово<input type="number" name="shopSearchPages" min="1" max="10"></label>
-        <label>ИИ: не больше обращений за прогон<input type="number" name="aiMaxPerRun" min="0" max="300"></label>
-        <label>Нейросеть: страниц выдачи по ссылке<input type="number" name="checkPages" min="1" max="60"></label>
-      </div>
-      <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть «Похожие товары» на своих карточках</label>
-      <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon (главный способ)</label>
-      <label class="check"><input type="checkbox" name="autoShopScan"> Нашли уверенную копию — сразу проверить весь магазин продавца и взять на контроль</label>
-      <label class="check"><input type="checkbox" name="sscdCheck"> Нейросеть (SSCD): в начале прогона пролистать выдачи по ссылкам ниже, сверить каждый товар с вашими фото и похожие сразу открыть и записать в список (на «Проверку глазами»). Только на компьютере; модель (~98 МБ) скачается один раз</label>
-      <label>Ссылки для проверки — выдачи поиска по фото Ozon (адрес с image_id=…), по одной в строке<textarea name="checkLinks" rows="3" placeholder="https://www.ozon.ru/search-by-image?image_id=…"></textarea></label>
-      <div id="ai-key-row">
-        <label>ИИ для проверки копий (смотрит выдачу поиска по фото и спорные пары)
-          <select name="aiProvider">
-            <option value="none">Без ИИ — только алгоритм</option>
-            <option value="deepseek">DeepSeek — работает из России</option>
-            <option value="yandex">Яндекс AI Studio (Алиса) — работает из России</option>
-            <option value="openai">ChatGPT (OpenAI) — из России не пускает</option>
-            <option value="gemini">Gemini (Google) — из России не пускает</option>
-            <option value="anthropic">Claude (Anthropic) — из России не пускает</option>
-          </select>
-        </label>
-        <div class="row" id="ai-key-fields">
-          <label>Ключ <span id="ai-name"></span><input type="password" id="ai-key" autocomplete="off"></label>
-          <label id="ai-folder-box">ID каталога (folder ID)<input type="text" id="ai-folder" autocomplete="off" placeholder="b1g…"></label>
-          <label>Модель (с картинками)<input type="text" id="ai-model" autocomplete="off"></label>
+      <fieldset class="group">
+        <legend>Ваши товары и магазины</legend>
+        <label>Свои SKU Ozon (оригиналы), по одному в строке<textarea name="mySkus" rows="6"></textarea></label>
+        <label>Свои магазины — их товары не копии (часть адреса ozon.ru/seller/…/ или название)<textarea name="mySellers" rows="3"></textarea></label>
+        <label>Группы своих товаров (одинаковые фото, разный вес): строка — SKU через пробел. Робот группирует и сам, здесь — если он ошибся<textarea name="groups" rows="3" placeholder="5001307208 5001307209 5001307210"></textarea></label>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Поиск по фото Ozon — главный способ</legend>
+        <label class="check"><input type="checkbox" name="photoSearch"> Искать через поиск по фото Ozon</label>
+        <label class="check"><input type="checkbox" name="similarBlocks"> Смотреть ещё «Похожие товары» на своих карточках</label>
+        <div class="grid3">
+          <label>Фото группы в поиске (обложка + слайды)<input type="number" name="photoPerSku" min="1" max="10"></label>
+          <label>Кроме обложки — фото за прогон<input type="number" name="photoExtraPerRun" min="0" max="40"></label>
+          <label>Листать выдачу до страниц (по 12 товаров)<input type="number" name="photoResultPages" min="1" max="60"></label>
+          <label>…и остановиться после страниц подряд без похожих<input type="number" name="photoStopEmpty" min="2" max="60"></label>
+          <label>По 2-му, 3-му фото открывать первые N товаров<input type="number" name="photoDeepTop" min="0" max="10"></label>
         </div>
-        <div class="row" id="ai-key-buttons">
-          <button type="button" id="ai-key-save" class="ghost">Сохранить ключ</button>
-          <button type="button" id="ai-key-test" class="ghost">Проверить</button>
-          <button type="button" id="ai-key-del" class="ghost">Удалить ключ</button>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Магазины нарушителей</legend>
+        <label class="check"><input type="checkbox" name="autoShopScan"> Нашли уверенную копию — сразу проверить весь магазин продавца и взять на контроль</label>
+        <label>Известные нарушители — SKU копий, которые вы нашли сами (через пробел или по одному в строке). Робот каждый прогон пишет, сколько из них нашёл сам, а остальные добавляет и проверяет их магазины<textarea name="knownSkus" rows="3"></textarea></label>
+        <label>Слова для поиска внутри магазина с копиями, по одному в строке (найденное так робот проверяет всегда)<textarea name="shopQueries" rows="3"></textarea></label>
+        <div class="grid3">
+          <label>Магазин вора: страниц при проверке<input type="number" name="shopMaxPages" min="1" max="60"></label>
+          <label>Поиск внутри магазина: страниц на слово<input type="number" name="shopSearchPages" min="1" max="10"></label>
         </div>
-        <p class="hint" id="ai-key-info"></p>
-        <p class="hint" id="ai-help"></p>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Нейросеть и ИИ</legend>
+        <label class="check"><input type="checkbox" name="sscdCheck"> Нейросеть (SSCD): в начале прогона пролистать выдачи по ссылкам ниже, сверить каждый товар с вашими фото и похожие сразу открыть и записать в список (на «Проверку глазами»). Только на компьютере; модель (~98 МБ) скачается один раз</label>
+        <label>Ссылки для проверки — выдачи поиска по фото Ozon (адрес с image_id=…), по одной в строке<textarea name="checkLinks" rows="3" placeholder="https://www.ozon.ru/search-by-image?image_id=…"></textarea></label>
+        <div id="ai-key-row" class="ai-box">
+          <label>ИИ для проверки копий (смотрит выдачу поиска по фото и спорные пары)
+            <select name="aiProvider">
+              <option value="none">Без ИИ — только алгоритм</option>
+              <option value="deepseek">DeepSeek — работает из России</option>
+              <option value="yandex">Яндекс AI Studio (Алиса) — работает из России</option>
+              <option value="openai">ChatGPT (OpenAI) — из России не пускает</option>
+              <option value="gemini">Gemini (Google) — из России не пускает</option>
+              <option value="anthropic">Claude (Anthropic) — из России не пускает</option>
+            </select>
+          </label>
+          <div class="row" id="ai-key-fields">
+            <label>Ключ <span id="ai-name"></span><input type="password" id="ai-key" autocomplete="off"></label>
+            <label id="ai-folder-box">ID каталога (folder ID)<input type="text" id="ai-folder" autocomplete="off" placeholder="b1g…"></label>
+            <label>Модель (с картинками)<input type="text" id="ai-model" autocomplete="off"></label>
+          </div>
+          <div class="row" id="ai-key-buttons">
+            <button type="button" id="ai-key-save" class="ghost">Сохранить ключ</button>
+            <button type="button" id="ai-key-test" class="ghost">Проверить</button>
+            <button type="button" id="ai-key-del" class="ghost">Удалить ключ</button>
+          </div>
+          <p class="hint" id="ai-key-info"></p>
+          <p class="hint" id="ai-help"></p>
+        </div>
+        <div class="grid3">
+          <label>ИИ: не больше обращений за прогон<input type="number" name="aiMaxPerRun" min="0" max="300"></label>
+          <label>Нейросеть: страниц выдачи по ссылке<input type="number" name="checkPages" min="1" max="60"></label>
+          <label>Без ИИ: спорное фото считать копией от, %<input type="number" name="minPhoto" min="30" max="100"></label>
+          <label>Порог совпадения описания, %<input type="number" name="minText" min="10" max="100"></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Поиск по запросам — дополнительно</legend>
+        <label class="check"><input type="checkbox" name="searchByQueries"> Дополнительно искать по поисковым запросам (названиям)</label>
+        <label>Поисковые запросы, по одному в строке<textarea name="queries" rows="5"></textarea></label>
+        <div class="grid3">
+          <label>Каждый день: первые страниц выдачи<input type="number" name="topPages" min="1" max="20"></label>
+          <label>Глубокая порция: страниц в день<input type="number" name="deepPagesPerDay" min="0" max="30"></label>
+          <label>Глубокая порция: дней в круге<input type="number" name="cycleDays" min="1" max="14"></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="group">
+        <legend>Скорость и пределы</legend>
+        <p class="hint">Паузы нужны, чтобы Ozon не принял робота за бота. Меньше паузы — быстрее, но чаще проверка «я не робот».</p>
+        <div class="grid3">
+          <label>Предел страниц за прогон<input type="number" name="maxPagesPerRun" min="10" max="2000"></label>
+          <label>Пауза между страницами от, сек<input type="number" name="delayMinSec" min="3" max="120"></label>
+          <label>до, сек<input type="number" name="delayMaxSec" min="3" max="180"></label>
+        </div>
+      </fieldset>
+
+      <div class="save-bar">
+        <p class="hint" id="plan"></p>
+        <button class="blue">Сохранить настройки</button>
       </div>
-      <label class="check"><input type="checkbox" name="searchByQueries"> Дополнительно искать по поисковым запросам (названиям)</label>
-      <p class="hint" id="plan"></p>
-      <button class="blue">Сохранить настройки</button>
     </form>
   </details>
 
-  <details class="box" id="reset-box">
-    <summary>Начать заново (сбросить всё найденное)</summary>
+  <details class="box fold danger" id="reset-box">
+    <summary><span class="s-title">Начать заново</span><span class="s-sub">Сбросить всё найденное (настройки останутся)</span></summary>
     <p class="hint">Стираются: все найденные копии (включая «Не копия», жалобы и архив), магазины и их отметки, память «уже проверено», история прогонов и журнал. Вместе с находками забываются и ваши отметки «копия / не копия», на которых робот учится. Настройки остаются. Перед сбросом робот сохраняет копию данных на сервере (папка backup-…), так что ошибку можно исправить.</p>
     <label class="check"><input type="checkbox" id="resetKeepOriginals" checked> Оставить свои карточки-оригиналы (отпечатки фото; иначе робот прочитает их заново)</label>
     <button class="red" id="resetAll" type="button">Сбросить всё</button>
   </details>
-</main>
+  </div>
 
-<main id="wb" class="panel" hidden>
-  <section class="box">
-    <h2>Wildberries: поиск копий по фото</h2>
-    <p>Робот открывает Wildberries в отдельном окне Chrome, загружает ваши фото с компьютера в «поиск по фото» ВБ (рамка — на всё фото, чтобы ВБ искал тот же снимок, а не похожий товар), берёт всю выдачу (~250 товаров на фото) и сверяет фото каждого товара с вашими нейросетью SSCD. Сходство от порога (75 %) — карточка попадает в общий список <b>«Проверить»</b> (вкладка Ozon) с меткой <span class="tag wb">ВБ</span>, артикулом и продавцом. Ozon при этом не трогается.</p>
-    <p class="hint" id="wb-stat"></p>
-    <div id="wb-pc" hidden>
-      <div class="row">
-        <button id="wb-run" type="button">Искать на Wildberries</button>
-        <button id="wb-stop" class="ghost" type="button" hidden>Остановить</button>
-        <button id="wb-show-log" class="ghost" type="button">Журнал поиска ВБ</button>
-        <span id="wb-state" class="hint"></span>
+  <div id="wb" data-mp-only="wb" hidden>
+  <details class="box fold">
+    <summary><span class="s-title">Настройки робота Wildberries</span><span class="s-sub">Ваши фото, сколько смотреть, свои продавцы и артикулы</span></summary>
+    <form id="wb-settings" class="settings">
+      <fieldset class="group">
+        <legend>Поиск по фото Wildberries</legend>
+        <label class="check"><input type="checkbox" name="photoSearch"> Искать копии через поиск по фото Wildberries</label>
+        <label class="check"><input type="checkbox" name="wholeImage"> Искать по всему фото (рекомендуется; без галочки ВБ ищет по вырезанному «предмету» и находит просто похожие товары)</label>
+        <label class="check"><input type="checkbox" name="morePhotos"> Если обложка похожа наполовину (60–75 %) — сверять и другие фото карточки (до 6)</label>
+        <label>Папка с вашими фото на компьютере<input name="photoDir" placeholder="например C:\Users\Марк\Pictures\Чай — пусто: фото ваших карточек Ozon"></label>
+        <p class="hint">Пусто — робот сам скачает фото ваших карточек Ozon (обложки и слайды) в папку %LOCALAPPDATA%\Antivor\wb-photos и будет загружать их оттуда. Можно указать свою папку с исходниками фото (jpg, png, webp; вложенные папки — на один уровень).</p>
+      </fieldset>
+      <fieldset class="group">
+        <legend>Сколько смотреть</legend>
+        <div class="grid3">
+          <label>Фото за прогон<input type="number" name="photosPerRun" min="1" max="200"></label>
+          <label>Товаров выдачи на фото<input type="number" name="maxResults" min="10" max="1000"></label>
+          <label>Порог копии (сходство по нейросети), %<input type="number" name="copyPercent" min="50" max="99"></label>
+        </div>
+      </fieldset>
+      <fieldset class="group">
+        <legend>Ваши товары и продавцы на ВБ</legend>
+        <label>Свои продавцы на ВБ (номер или название, по одному в строке)<textarea name="mySellers" rows="2"></textarea></label>
+        <label>Свои артикулы ВБ<textarea name="myNms" rows="2"></textarea></label>
+      </fieldset>
+      <div class="save-bar">
+        <p class="hint">Пауза между страницами и предел страниц — общие, в настройках робота Ozon.</p>
+        <button type="submit" class="blue">Сохранить настройки Wildberries</button>
       </div>
-      <pre id="wb-log" hidden></pre>
-    </div>
-    <p class="hint" id="wb-nopc">Запуск — в окне «Антивор» на компьютере (ярлык на рабочем столе), вкладка «Wildberries».</p>
-  </section>
-  <form id="wb-settings" class="box settings">
-    <h3>Настройки поиска на Wildberries</h3>
-    <label class="check"><input type="checkbox" name="photoSearch"> Искать копии через поиск по фото Wildberries</label>
-    <label>Папка с вашими фото на компьютере <input name="photoDir" placeholder="например C:\Users\Марк\Pictures\Чай — пусто: фото ваших карточек Ozon"></label>
-    <p class="hint">Пусто — робот сам скачает фото ваших карточек Ozon (обложки и слайды) в папку %LOCALAPPDATA%\Antivor\wb-photos и будет загружать их оттуда. Можно указать свою папку с исходниками фото (jpg, png, webp; вложенные папки — на один уровень).</p>
-    <div class="grid3">
-      <label>Фото за прогон <input type="number" name="photosPerRun" min="1" max="200"></label>
-      <label>Товаров выдачи на фото <input type="number" name="maxResults" min="10" max="1000"></label>
-      <label>Порог копии, % <input type="number" name="copyPercent" min="50" max="99"></label>
-    </div>
-    <label class="check"><input type="checkbox" name="morePhotos"> Если обложка похожа наполовину (60–75 %) — сверять и другие фото карточки (до 6)</label>
-    <label class="check"><input type="checkbox" name="wholeImage"> Искать по всему фото (рекомендуется; без галочки ВБ ищет по вырезанному «предмету» и находит просто похожие товары)</label>
-    <label>Свои продавцы на ВБ (номер или название, по одному в строке) <textarea name="mySellers" rows="2"></textarea></label>
-    <label>Свои артикулы ВБ <textarea name="myNms" rows="2"></textarea></label>
-    <button type="submit">Сохранить настройки ВБ</button>
-  </form>
+    </form>
+  </details>
+  </div>
 </main>
 
 <div id="toast" class="toast" role="status" hidden></div>

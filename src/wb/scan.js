@@ -82,7 +82,7 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
     try { appendFileSync(logFile, `${line}\n`); } catch { /* нет папки */ }
   };
   const startedAt = new Date().toISOString();
-  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, photos: 0, own: 0, cached: 0 };
+  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, photos: 0, own: 0, cached: 0, already: 0, results: 0, mine: 0 };
   const notes = [];
   let error = '';
   let client = null;
@@ -165,6 +165,7 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
       }
       stats.photos++;
       const items = res.items.slice(0, wb.maxResults);
+      stats.results += items.length;
       log(`Поиск по фото (${job.label}): товаров в выдаче ${res.items.length} — ${res.url}`);
       let mineN = 0; let already = 0; let skipped = 0; let found = 0; let near = 0;
       for (const [i, x] of items.entries()) {
@@ -172,8 +173,8 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
         const key = wbKey(x.nm);
         if (checked.has(x.nm)) continue;
         checked.add(x.nm);
-        if (isMineWb(wb, x)) { mineN++; continue; }
-        if (suspects[key]) { already++; continue; }
+        if (isMineWb(wb, x)) { mineN++; stats.mine++; continue; }
+        if (suspects[key]) { already++; stats.already++; continue; }
         if (seen[key]?.deleted) { skipped++; continue; }
         stats.candidates++;
         let cover = x.image;

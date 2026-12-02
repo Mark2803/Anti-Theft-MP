@@ -142,6 +142,10 @@ test('прогон ВБ: загружает свои фото с диска, с�
   assert.equal(got['444'].pair.theirs, 'https://b/444/1.webp');
   assert.ok(repo.out.seen.wb222, 'не-копия запомнена, чтобы не скачивать снова');
   assert.equal(repo.out.runs[0].found, 3);
+  // Итог для страницы (02.12.2026): товаров в выдаче, своих, уже в списке — как у Ozon.
+  assert.equal(repo.out.runs[0].results, 10);
+  assert.equal(repo.out.runs[0].mine, 1);
+  assert.equal(repo.out.runs[0].already, 0);
   assert.ok(!existsSync(path.join(dir, 'wb.lock')));
   assert.match(readFileSync(path.join(dir, 'wb.log'), 'utf8'), /Копия на ВБ: артикул 111/);
 });

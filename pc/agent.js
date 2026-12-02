@@ -66,21 +66,34 @@ function startWb() {
   spawn(process.execPath, [path.join(APP, 'pc', 'scan-wb-pc.js')], { cwd: APP, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return true;
 }
-function stopWb() {
-  const pid = scanRunning(PATHS.lockWb);
+// Прогон остановили — сообщить серверу «работа закончена: остановлен вручную» (02.12.2026), иначе страница
+// ещё 3 минуты показывала бы «идёт», а в итоге — прошлый прогон. Начало прогона — время создания файла-признака.
+const WHERE = { ozon: 'компьютер', wb: 'компьютер (Wildberries)' };
+function stopInfo(lock, kind) {
+  let startedAt = '';
+  try { startedAt = statSync(lock).mtime.toISOString(); } catch { /* файла уже нет */ }
+  return { startedAt, where: WHERE[kind] };
+}
+async function markStopped(cfg, info, how = 'вручную') {
+  if (!cfg.token) return;
+  const repo = remoteRepo(cfg.server, cfg.token);
+  const finishedAt = new Date().toISOString();
+  try {
+    await repo.progress({ running: false });
+    await repo.addRun({ startedAt: info.startedAt || finishedAt, finishedAt, where: info.where, stopped: true, error: '', notes: [`Прогон остановлен ${how}. Всё, что робот нашёл до остановки, уже в списке.`] });
+  } catch { /* сервер недоступен — страница поймёт по тишине через 3 минуты */ }
+}
+function killScan(lock, kind) {
+  const pid = scanRunning(lock);
   if (!pid) return false;
-  if (WIN) execFile(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-  else process.kill(pid);
+  const info = stopInfo(lock, kind);
+  const done = () => { markStopped(loadConfig(), info).catch(() => {}); };
+  if (WIN) execFile(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, done);
+  else { process.kill(pid); setTimeout(done, 500); }
   return true;
 }
-
-function stopScan() {
-  const pid = scanRunning(PATHS.lock);
-  if (!pid) return false;
-  if (WIN) execFile(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-  else process.kill(pid);
-  return true;
-}
+const stopWb = () => killScan(PATHS.lockWb, 'wb');
+const stopScan = () => killScan(PATHS.lock, 'ozon');
 
 // Принудительное завершение (просьба Марка 01.12.2026): закрыть прогон, даже если он завис или «потерялся»:
 // процесс прогона (по файлу scan.lock и по командной строке scan-pc.js), Chrome робота (только профиль
@@ -88,6 +101,7 @@ function stopScan() {
 // Найденное уже лежит на сервере и не удаляется.
 async function forceStop(cfg) {
   const pid = (() => { try { return Number(readFileSync(PATHS.lock, 'utf8')) || 0; } catch { return 0; } })();
+  const was = scanRunning(PATHS.lockWb) ? stopInfo(PATHS.lockWb, 'wb') : scanRunning(PATHS.lock) ? stopInfo(PATHS.lock, 'ozon') : null;
   const run = (file, args) => new Promise((done) => execFile(file, args, { windowsHide: true, timeout: 30_000 }, () => done()));
   if (WIN) {
     if (pid) await run(path.join(SYS32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F']);
@@ -99,6 +113,7 @@ async function forceStop(cfg) {
   const line = `${new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}  Прогон остановлен вручную (принудительно). Найденное сохранено.`;
   try { appendFileSync(PATHS.log, `${line}\n`); } catch { /* нет файла */ }
   try { if (cfg.token) await remoteRepo(cfg.server, cfg.token).progress({ running: false }, `${line}\n`, false); } catch { /* сервер недоступен */ }
+  if (was) await markStopped(cfg, was, 'принудительно');
   return true;
 }
 

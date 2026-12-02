@@ -6,6 +6,35 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const SKU_RE = /^\d{5,12}$/;
 let state = null;
 let view = 'todo';
+// Вкладка: 'ozon' или 'wb'. Счётчики, итог прогона и список находок — каждого маркетплейса свои, вид одинаковый.
+let mp = 'ozon';
+const ofMp = (x) => (x.mp === 'wb') === (mp === 'wb');
+const isWbRun = (r) => /Wildberries/.test(r?.where || '');
+const MP_NAME = { ozon: 'Ozon', wb: 'Wildberries' };
+// Строка цифр итога прогона: [число, подпись, выделить?]
+const statRow = (items) => `<div class="stats">${items.filter(([n]) => n !== undefined && n !== null).map(([n, t, hot]) => `<span${hot ? ' class="hot"' : ''}><b>${n}</b>${esc(t)}</span>`).join('')}</div>`;
+// Ход прогона (просьба Марка 02.12.2026 — «видеть, сколько сделано, сколько осталось, закончена ли работа»):
+// одинаково для Ozon и Wildberries. Полоска из этапов: пройденные — залиты, текущий — на сделанную долю.
+function liveInfo(r) {
+  const st = r.stage || {};
+  const of = Math.max(1, st.of || 4); const n = Math.min(of, Math.max(1, st.n || 1));
+  const part = st.total ? Math.min(1, (st.done || 0) / st.total) : 0;
+  const ms = Date.now() - Date.parse(r.startedAt || new Date().toISOString());
+  const pages = r.pages || 0;
+  const pct = Math.max(1, Math.min(99, Math.round(r.est ? (pages / r.est) * 100 : ((n - 1 + part) / of) * 100)));
+  const left = pages >= 5 && r.est > pages ? Math.max(1, Math.round(((ms / pages) * (r.est - pages)) / 60000)) : null;
+  const segs = Array.from({ length: of }, (_, i) => `<i title="Этап ${i + 1}"><b style="width:${i + 1 < n ? 100 : i + 1 === n ? Math.round(part * 100) : 0}%"></b></i>`).join('');
+  return `<div class="progress running">
+    <div class="p-head"><span class="pill run"><i class="led"></i>Идёт прогон</span><b>Этап ${n} из ${of}: ${esc(st.name || 'подготовка')}</b>${st.total ? `<span class="p-count">${Math.min((st.done || 0) + 1, st.total)} из ${st.total}</span>` : ''}<span class="p-pct">≈ ${pct} %</span></div>
+    <div class="segbar">${segs}</div>
+    <p class="hint">${r.step ? `${esc(r.step)} · ` : ''}страниц ${isWbRun(r) ? 'Wildberries' : 'Ozon'}: ${pages} · идёт ${Math.round(ms / 60000)} мин${left ? ` · осталось примерно ${left} мин` : ''}${r.where ? ` · ${esc(r.where)}` : ''}</p></div>`;
+}
+// Итог последнего прогона: завершён / остановлен / прервался — крупно, с длительностью.
+function finalInfo(x) {
+  const [cls, label] = x.error ? ['fail', '✕ Прервался'] : x.stopped ? ['stop', '■ Остановлен'] : ['ok', '✓ Завершён'];
+  const min = x.finishedAt && x.startedAt ? Math.max(1, Math.round((Date.parse(x.finishedAt) - Date.parse(x.startedAt)) / 60000)) : null;
+  return `<div class="progress ${cls}"><div class="p-head"><span class="pill ${cls}">${label}</span><b>Последний прогон: ${dt(x.startedAt)}–${dt(x.finishedAt).slice(-5)}</b>${min ? `<span class="hint">длился ${min} мин${x.where ? ` · ${esc(x.where)}` : ''}</span>` : ''}</div></div>`;
+}
 let query = '';
 const selected = new Set(); // выбранные галочками SKU
 
@@ -50,31 +79,22 @@ async function load() {
 }
 
 function render() {
-  const s = state.summary;
+  const s = state.summaryByMp?.[mp] || state.summary;
   $('#sum').innerHTML = [
     ['Проверить', s.new, 'Робот нашёл, нужно посмотреть глазами', 'todo'],
     ['Подать жалобу', s.confirmed, 'Копии, по которым жалобы ещё нет', 'complain'],
-    ['Висят после жалобы', s.complainedActive, s.overdue ? `из них ${s.overdue} дольше 7 дней` : 'Ozon ещё не удалил', 'hanging', s.overdue > 0],
+    ['Висят после жалобы', s.complainedActive, s.overdue ? `из них ${s.overdue} дольше 7 дней` : `${MP_NAME[mp]} ещё не удалил`, 'hanging', s.overdue > 0],
     ['Удалены', s.removed, s.removedToday ? `сегодня: ${s.removedToday}` : 'После жалоб или сами', 'removed'],
     ['Найдено сегодня', s.foundToday, s.checkedToday ? `перепроверено сегодня: ${s.checkedToday}` : 'Новые копии за сегодняшний прогон', 'journal'],
     ['В архиве', s.archived, 'Удалены и не вернулись за 30 дней', 'archive'],
-  ].map(([t, n, hint, v, warn]) => `<button class="card${warn ? ' warn' : ''}" data-go="${v}"><b>${n}</b><span>${t}</span><small>${esc(hint)}</small></button>`).join('');
+  ].map(([t, n, hint, v, warn]) => `<button class="card${warn ? ' warn' : ''}${v === view ? ' active' : ''}" data-go="${v}"><b>${n}</b><span>${t}</span><small>${esc(hint)}</small></button>`).join('');
 
-  const r = state.run; const last = state.runs[0];
-  let info = '';
-  if (r.running) {
-    // Этап, полоска и «осталось ≈ N мин» (по средней скорости этого прогона).
-    const st = r.stage || {};
-    const ms = Date.now() - Date.parse(r.startedAt || new Date().toISOString());
-    const pages = r.pages || 0;
-    const pct = r.est ? Math.min(99, Math.round((pages / r.est) * 100)) : 0;
-    const left = pages >= 5 && r.est > pages ? Math.max(1, Math.round(((ms / pages) * (r.est - pages)) / 60000)) : null;
-    info = `<p class="live">Идёт прогон${r.where ? ` (${esc(r.where)})` : ''}: этап ${st.n || 0} из ${st.of || 4} — ${esc(st.name || 'подготовка')}${st.total ? ` (${Math.min((st.done || 0) + 1, st.total)} из ${st.total})` : ''}</p>
-      <div class="bar"><i style="width:${pct}%"></i></div>
-      <p class="hint">${esc(r.step || '')} · страниц Ozon: ${pages} · идёт ${Math.round(ms / 60000)} мин${left ? ` · осталось примерно ${left} мин` : ' · время подсчитывается…'}</p>`;
-  }
+  const r = state.run.running && !isWbRun(state.run) ? state.run : { running: false };
+  const last = state.runs.find((x) => !isWbRun(x));
+  let info = r.running ? liveInfo(r) : '';
   if (last) {
-    info += `<p>Последний прогон${last.where ? ` (${esc(last.where)})` : ''}: ${dt(last.startedAt)}–${dt(last.finishedAt).slice(-5)} · страниц ${last.pages}, фото ${last.images}, кандидатов ${last.candidates}, подробно ${last.detailed}, <b>новых копий ${last.found}</b>, перепроверено ${last.rechecked}, удалено ${last.removed}${last.returned ? `, <b>вернулись ${last.returned}</b>` : ''}</p>`;
+    info += finalInfo(last);
+    info += statRow([[last.found, 'новых копий', true], [last.pages, 'страниц'], [last.images, 'фото'], [last.candidates, 'кандидатов'], [last.detailed, 'открыто подробно'], [last.rechecked, 'перепроверено'], [last.removed, 'удалено'], [last.returned || undefined, 'вернулись', true]]);
     if (last.error) info += `<p class="err">Прогон прервался: ${esc(last.error)}</p>`;
     for (const n of last.notes || []) info += `<p class="note">${esc(n)}</p>`;
   } else if (!r.running) info = state.runMode === 'pc' ? '<p>Робот ещё ни разу не запускался. Он работает с вашего компьютера: ярлык «Антивор» на рабочем столе.</p>' : '<p>Робот ещё ни разу не запускался. Он работает каждую ночь, около 3:00 по Москве, или по кнопке.</p>';
@@ -103,7 +123,9 @@ function render() {
   }
   $('#view-hint').textContent = VIEW_HINTS[view] || '';
   const csvView = ['todo', 'disputed', 'dismissed', 'journal', 'shops'].includes(view) ? 'all' : view;
-  $('#csv').href = `api/ozon/export.csv?view=${csvView}${PC ? `&k=${KEY}` : ''}`;
+  $('#csv').href = `api/ozon/export.csv?view=${csvView}&mp=${mp}${PC ? `&k=${KEY}` : ''}`;
+  $('#finds-title').textContent = `Находки ${MP_NAME[mp]}`;
+  for (const c of document.querySelectorAll('#sum .card')) c.classList.toggle('active', c.dataset.go === view);
   $('#sku-txt').dataset.view = csvView;
   renderList();
   renderSettings();
@@ -115,9 +137,9 @@ function render() {
 const VIEW_HINTS = {
   disputed: 'Спорные: фото похоже, но не одно в одно (переделанный слайд, другая обрезка, надписи). Робот присылает их все — решаете вы. Быстро: отметьте галочками («Выбрать все») и нажмите «Копия» или «Не копия»; робот запомнит, и такое же фото больше не предложит.',
   todo: 'Новые находки робота. Посмотрите на пару фото: «Копия» — в «Подать жалобу», «Не копия» — убрать. Можно отметить галочками несколько и решить разом.',
-  complain: 'Копии без жалобы. «Скопировать текст жалобы» → подайте в Ozon → «Жалоба подана» (можно вписать № обращения).',
-  hanging: 'Жалоба подана, карточка ещё висит. Красным — дольше 7 дней: повод напомнить Ozon.',
-  removed: 'Ozon удалил карточку (или вор сменил фото). Робот проверяет раз в неделю, не вернулась ли.',
+  complain: 'Копии без жалобы. «Скопировать текст жалобы» → подайте жалобу на маркетплейсе → «Жалоба подана» (можно вписать № обращения).',
+  hanging: 'Жалоба подана, карточка ещё висит. Красным — дольше 7 дней: повод напомнить маркетплейсу.',
+  removed: 'Маркетплейс удалил карточку (или вор сменил фото). Робот проверяет раз в неделю, не вернулась ли.',
   all: 'Все находки, кроме «Не копий» и архива.',
   dismissed: 'Вы отметили, что это не копии. Робот их больше не предлагает. Ошиблись — «Вернуть в Проверить».',
   archive: 'Удалены и не вернулись за 30 дней. Робот их больше не проверяет.',
@@ -141,6 +163,7 @@ function viewCounts() {
 function isDisputed(x) { return /спорное/i.test(x.how || ''); }
 function inView(x) { return inViewOf(x, view) && matchesQuery(x); }
 function inViewOf(x, view) {
+  if (!ofMp(x)) return false;
   const removed = x.state === 'removed';
   if (view === 'archive') return Boolean(x.archived) && x.status !== 'dismissed';
   if (x.archived && view !== 'all') return false;
@@ -159,7 +182,7 @@ function inViewOf(x, view) {
 function renderJournal() {
   const rows = [];
   for (const x of state.suspects) {
-    if (x.status === 'dismissed') continue;
+    if (x.status === 'dismissed' || !ofMp(x)) continue;
     (x.history || []).forEach((h, i) => rows.push({ at: h.to || h.at, i, sku: x.sku, url: x.url, text: h.text }));
   }
   rows.sort((a, b) => b.at.localeCompare(a.at) || b.i - a.i);
@@ -300,9 +323,16 @@ const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'm
 function renderWb() {
   const f = $('#wb-settings'); const w = state.settings?.wb;
   if (!w) return;
-  const list = state.suspects.filter((x) => x.mp === 'wb');
-  const lastWb = (state.runs || []).find((r) => /Wildberries/.test(r.where || ''));
-  $('#wb-stat').textContent = `В списке находок Wildberries: ${list.length} (проверить: ${list.filter((x) => x.status === 'new' && !x.archived).length}).${lastWb ? ` Последний поиск: ${dt(lastWb.startedAt)} — поисков по фото ${lastWb.photos ?? 0}, сверено ${lastWb.detailed ?? 0}, новых копий ${lastWb.found ?? 0}${lastWb.error ? `, ошибка: ${lastWb.error}` : ''}.` : ' Поиск ещё не запускался.'}`;
+  const r0 = state.run;
+  let info = r0.running && isWbRun(r0) ? liveInfo(r0) : '';
+  const lastWb = (state.runs || []).find(isWbRun);
+  if (lastWb) {
+    info += finalInfo(lastWb);
+    info += statRow([[lastWb.found, 'новых копий', true], [lastWb.photos, 'поисков по фото'], [lastWb.results, 'товаров в выдаче'], [lastWb.detailed ?? 0, 'сверено нейросетью'], [lastWb.cached || undefined, 'проверены раньше'], [lastWb.already, 'уже в списке'], [lastWb.mine, 'ваших']]);
+    if (lastWb.error) info += `<p class="err">Поиск прервался: ${esc(lastWb.error)}</p>`;
+    for (const n of lastWb.notes || []) if (!/^Wildberries: поисков/.test(n)) info += `<p class="note">${esc(n)}</p>`;
+  } else if (!info) info = '<p>Поиск на Wildberries ещё не запускался.</p>';
+  $('#wb-run-info').innerHTML = info;
   $('#wb-pc').hidden = !PC; $('#wb-nopc').hidden = PC;
   if (f.dataset.dirty) return;
   for (const k of ['photoDir', 'photosPerRun', 'maxResults', 'copyPercent']) f.elements[k].value = w[k];
@@ -323,7 +353,8 @@ $('#wb-settings').addEventListener('submit', async (e) => {
 });
 async function wbRefresh() {
   const s = await api('pc/wb/status');
-  $('#wb-state').textContent = s.running ? 'Идёт поиск на Wildberries' : s.ozonRunning ? 'Идёт прогон Ozon — ВБ можно запустить после него' : '';
+  $('#wb-state').textContent = s.running ? 'Идёт поиск' : s.ozonRunning ? 'Идёт прогон Ozon — ВБ можно запустить после него' : 'Робот не работает';
+  $('#wb-state').closest('.state').classList.toggle('on', s.running);
   $('#wb-run').disabled = s.running || s.ozonRunning;
   $('#wb-stop').hidden = !s.running;
   const l = $('#wb-log');
@@ -339,7 +370,6 @@ if (PC) {
   });
   $('#wb-stop').addEventListener('click', async () => { if (confirm('Остановить поиск на Wildberries? Уже найденное сохранится.')) { await api('pc/wb/stop', { method: 'POST', body: '{}' }); setTimeout(() => wbRefresh().catch(() => {}), 2000); } });
   $('#wb-show-log').addEventListener('click', async () => { const l = $('#wb-log'); l.hidden = !l.hidden; if (!l.hidden) { await wbRefresh(); l.scrollTop = l.scrollHeight; } });
-  setInterval(() => { if (!$('#wb').hidden) wbRefresh().catch(() => {}); }, 5000);
 }
 
 function renderSettings() {
@@ -375,8 +405,12 @@ document.addEventListener('click', async (e) => {
   const tab = e.target.closest('[data-tab]');
   if (tab) {
     for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b === tab));
-    $('#ozon').hidden = tab.dataset.tab !== 'ozon';
-    $('#wb').hidden = tab.dataset.tab !== 'wb';
+    mp = tab.dataset.tab;
+    document.body.dataset.mp = mp;
+    for (const el of document.querySelectorAll('[data-mp-only]')) el.hidden = el.dataset.mpOnly !== mp;
+    if (mp === 'wb' && ['shops', 'disputed'].includes(view)) view = 'todo';
+    selected.clear(); query = ''; $('#q').value = '';
+    render();
     if (PC && tab.dataset.tab === 'wb') wbRefresh().catch(() => {});
     return;
   }
@@ -451,18 +485,22 @@ $('#q').addEventListener('input', (e) => { query = e.target.value.trim(); render
 $('#run-now').addEventListener('click', async () => {
   try { await api('ozon/run', { method: 'POST', body: '{}' }); toast('Робот запущен. Прогон занимает около часа.'); setTimeout(load, 3000); } catch (e) { toast(e.message); }
 });
-// История прогонов: таблица последних 30 прогонов и кнопка «Очистить историю».
-$('#show-runs').addEventListener('click', () => {
-  const box = $('#runs');
+// История прогонов: таблица последних 30 прогонов этого маркетплейса и кнопка «Очистить историю».
+const RUN_COLS = {
+  ozon: [['Страниц', 'pages'], ['Кандидатов', 'candidates'], ['Подробно', 'detailed'], ['Новых копий', 'found'], ['Удалено', 'removed']],
+  wb: [['Поисков по фото', 'photos'], ['В выдаче', 'results'], ['Сверено', 'detailed'], ['Уже в списке', 'already'], ['Новых копий', 'found']],
+};
+function toggleRuns(box, kind) {
   if (!box.hidden) { box.hidden = true; return; }
-  const rows = state.runs || [];
-  box.innerHTML = `${rows.length ? `<table class="shops"><thead><tr><th>Когда</th><th>Где</th><th>Страниц</th><th>Кандидатов</th><th>Подробно</th><th>Новых копий</th><th>Удалено</th><th></th></tr></thead><tbody>
-    ${rows.map((r) => `<tr><td>${dt(r.startedAt)}</td><td>${esc(r.where || '')}${r.version ? `<div class="hint">${esc(r.version)}</div>` : ''}</td><td>${r.pages ?? ''}</td><td>${r.candidates ?? ''}</td><td>${r.detailed ?? ''}</td><td><b>${r.found ?? ''}</b></td><td>${r.removed ?? ''}</td><td>${r.error ? `<span class="err">${esc(r.error)}</span>` : ''}</td></tr>`).join('')}
-    </tbody></table>` : '<p class="hint">Истории прогонов нет.</p>'}
-    <div class="row"><button class="red" id="runs-clear" type="button">Очистить историю прогонов и журнал</button>
-    <span class="hint">Находки, магазины и настройки не трогаются. Стереть всё найденное — «Начать заново» внизу страницы.</span></div>`;
+  const rows = (state.runs || []).filter((r) => isWbRun(r) === (kind === 'wb'));
+  const cols = RUN_COLS[kind];
+  box.innerHTML = `${rows.length ? `<div class="table-wrap"><table class="shops"><thead><tr><th>Когда</th><th>Где</th>${cols.map(([t]) => `<th>${t}</th>`).join('')}<th></th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td>${dt(r.startedAt)}</td><td>${esc(r.where || '')}${r.version ? `<div class="hint">${esc(r.version)}</div>` : ''}</td>${cols.map(([, k]) => `<td>${k === 'found' ? `<b>${r[k] ?? ''}</b>` : r[k] ?? ''}</td>`).join('')}<td>${r.error ? `<span class="err">${esc(r.error)}</span>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="hint">Истории прогонов нет.</p>'}
+    <div class="row"><button class="red" data-runs-clear type="button">Очистить историю прогонов и журнал</button>
+    <span class="hint">Очищается история обоих роботов. Находки, магазины и настройки не трогаются. Стереть всё найденное — «Начать заново» на вкладке Ozon.</span></div>`;
   box.hidden = false;
-  $('#runs-clear').onclick = async () => {
+  box.querySelector('[data-runs-clear]').onclick = async () => {
     if (!confirm('Очистить историю прогонов и журнал? Найденные копии останутся.')) return;
     try {
       await api('ozon/runs/clear', { method: 'POST', body: '{}' });
@@ -471,7 +509,9 @@ $('#show-runs').addEventListener('click', () => {
       toast('История прогонов очищена'); await load();
     } catch (e) { toast(e.message); }
   };
-});
+}
+$('#show-runs').addEventListener('click', () => toggleRuns($('#runs'), 'ozon'));
+$('#wb-show-runs').addEventListener('click', () => toggleRuns($('#wb-runs'), 'wb'));
 $('#go-reset').addEventListener('click', () => { const d = $('#reset-box'); d.open = true; d.scrollIntoView({ behavior: 'smooth' }); });
 
 $('#show-log').addEventListener('click', async () => {
@@ -526,6 +566,7 @@ let pcFirst = true;
 async function pcRefresh() {
   const s = await api('pc/status');
   $('#pc-state').textContent = s.running ? 'Идёт прогон' : 'Робот не работает';
+  $('#pc-state').closest('.state').classList.toggle('on', s.running);
   $('#pc-run').disabled = s.running;
   $('#pc-stop').hidden = !s.running;
   if (!s.hasToken) $('#pc-msg').textContent = 'Не задан ключ робота — переустановите приложение.';
@@ -584,14 +625,20 @@ if (await login()) {
   if (PC) {
     let wasRunning = false;
     let rvWas = false;
+    let wbWas = false;
     const tick = async () => {
       const rv = await rvRefresh().catch(() => ({}));
       if (rv.running || rvWas) await load();
       rvWas = Boolean(rv.running);
       const s = await pcRefresh();
       if (s.running || wasRunning) await load();
-      if (wasRunning && !s.running) toast('Прогон завершён — итог в строке «Последний прогон».');
+      if (wasRunning && !s.running) toast('Прогон Ozon закончен — итог в блоке «Робот Ozon».');
       wasRunning = s.running;
+      // Wildberries — так же: пока идёт поиск, страница обновляет ход и счётчики.
+      const w = await wbRefresh().catch(() => ({}));
+      if (w.running || wbWas) await load();
+      if (wbWas && !w.running) toast('Поиск на Wildberries закончен — итог в блоке «Робот Wildberries».');
+      wbWas = Boolean(w.running);
     };
     tick().catch(() => {});
     setInterval(() => tick().catch(() => {}), 5000);
