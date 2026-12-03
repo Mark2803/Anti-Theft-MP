@@ -287,9 +287,11 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/ozon/mp-keys' && req.method === 'POST') {
         const b = await readBody(req);
         const k = await readJson(FILES.mpKeys, {});
-        const clientId = String(b.ozonClientId ?? '').trim();
-        const apiKey = String(b.ozonApiKey ?? '').trim();
-        const token = String(b.wbToken ?? '').trim();
+        // Чистим то, что часто прилипает при копировании: пробелы, кавычки, «Bearer », «Api-Key:».
+        const clean = (v) => String(v ?? '').trim().replace(/^["'«]+|["'»]+$/g, '').replace(/^(bearer|api-key:?|client-id:?)\s+/i, '').trim();
+        const clientId = clean(b.ozonClientId).replace(/\s+/g, '');
+        const apiKey = clean(b.ozonApiKey);
+        const token = clean(b.wbToken);
         if (b.remove === 'ozon') delete k.ozon;
         else if (b.remove === 'wb') delete k.wb;
         if (clientId || apiKey) {
@@ -299,7 +301,7 @@ const server = http.createServer(async (req, res) => {
           k.ozon = { clientId: clientId || k.ozon.clientId, apiKey: apiKey || k.ozon.apiKey, at: new Date().toISOString() };
         }
         if (token) {
-          if (token.length < 40 || /\s/.test(token)) return fail(res, 400, 'BAD', 'Похоже, токен Wildberries вставлен не целиком');
+          if (token.length < 20 || /\s/.test(token)) return fail(res, 400, 'BAD', 'Похоже, токен Wildberries вставлен не целиком');
           k.wb = { token, at: new Date().toISOString() };
         }
         writeFileSync(FILES.mpKeys, JSON.stringify(k), { mode: 0o600 });

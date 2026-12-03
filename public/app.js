@@ -114,9 +114,10 @@ async function mpKeysCall(path, body, wait) {
     $('#mp-keys-msg').textContent = !r.info.ozon.set && !r.info.wb.set ? 'Ключи не введены — сверка только с вашими SKU из настроек.'
       : r.ok ? `✓ Ваших SKU Ozon: ${i.ozon}, артикулов WB: ${i.wb}. Они не попадут в TXT.`
       : `✗ ${r.errors.join('; ')}`;
+    toast($('#mp-keys-msg').textContent, 12000);
     for (const id of ['#mp-ozon-id', '#mp-ozon-key', '#mp-wb-token']) $(id).value = '';
     await load();
-  } catch (e) { $('#mp-keys-msg').textContent = e.message; }
+  } catch (e) { $('#mp-keys-msg').textContent = `✗ ${e.message}`; toast(`✗ ${e.message}`, 12000); }
 }
 $('#mp-keys-save').addEventListener('click', () => {
   const body = { ozonClientId: $('#mp-ozon-id').value.trim(), ozonApiKey: $('#mp-ozon-key').value.trim(), wbToken: $('#mp-wb-token').value.trim() };
