@@ -1,41 +1,69 @@
-// Последняя проверка TXT: свои SKU (из «Менеджмента» и из настроек) в файл не попадают.
+// Последняя проверка TXT: свои SKU (из API Ozon/WB и из настроек) в файл не попадают.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchOwnSkus, clearOwnSkusCache, localOwn, mergeOwn, excludeOwn } from '../src/common/own-skus.js';
+import { refreshOwn, needsRefresh, ozonSkusOf, OWN_REFRESH_MS, localOwn, mergeOwn, excludeOwn } from '../src/common/own-skus.js';
 import { ozonSkus, wbNms } from '../src/common/sku-txt.js';
 
-const okFetch = (data, calls = []) => async (url, init) => {
-  calls.push({ url, token: init.headers['X-Service-Token'] });
-  return { ok: true, status: 200, json: async () => ({ data }) };
-};
+// Поддельные Ozon и WB: отвечают по адресу, запоминают заголовки.
+function fakeApi(calls = [], { ozonStatus = 200 } = {}) {
+  return async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, headers: init.headers, body });
+    const ok = (d) => ({ ok: true, status: 200, json: async () => d });
+    if (url.includes('ozon')) {
+      if (ozonStatus !== 200) return { ok: false, status: ozonStatus };
+      if (url.endsWith('/v3/product/list')) return ok({ result: { items: [{ product_id: 11 }, { product_id: 12 }], last_id: '' } });
+      if (url.endsWith('/v3/product/info/list')) return ok({ items: [{ id: 11, sku: 5001307208, sources: [{ sku: 5001307209 }] }, { id: 12, sku: 0, fbs_sku: '5001307300' }] });
+    }
+    if (url.includes('wildberries')) {
+      return ok(body.settings.cursor.nmID ? { cards: [], cursor: {} } : { cards: [{ nmID: 2015571886 }, { nmID: 555555 }], cursor: { nmID: 555555, updatedAt: 'x' } });
+    }
+    throw new Error(`неожиданный адрес ${url}`);
+  };
+}
+const KEYS = { ozon: { clientId: '123456', apiKey: 'k'.repeat(36) }, wb: { token: 't'.repeat(60) } };
 
-test('Менеджмент: SKU Ozon и артикулы WB читаются, ключ уходит в заголовке', async () => {
-  clearOwnSkusCache();
-  const calls = [];
-  const r = await fetchOwnSkus({ url: 'http://m/own', token: 'k', fetchImpl: okFetch({ ozon: ['5001307208', 1234567, 'x'], wb: ['wb2015571886', '777'] }, calls) });
-  assert.equal(r.ok, true);
-  assert.deepEqual([...r.ozon], ['5001307208', '1234567']);
-  assert.deepEqual([...r.wb], ['2015571886']);
-  assert.deepEqual(calls, [{ url: 'http://m/own', token: 'k' }]);
-  // второй раз в течение 10 минут — из памяти
-  await fetchOwnSkus({ url: 'http://m/own', token: 'k', fetchImpl: okFetch({}, calls) });
-  assert.equal(calls.length, 1);
+test('Ozon: SKU из sku, fbo_sku, fbs_sku и sources', () => {
+  assert.deepEqual(ozonSkusOf({ sku: 5001307208, fbo_sku: 0, fbs_sku: '5001307209', sources: [{ sku: 5001307210 }] }), ['5001307208', '5001307209', '5001307210']);
+  assert.deepEqual(ozonSkusOf({}), []);
 });
 
-test('Менеджмент недоступен или не настроен — ошибка без исключения', async () => {
-  clearOwnSkusCache();
-  const r = await fetchOwnSkus({ url: 'http://m/own', fetchImpl: async () => ({ ok: false, status: 401 }) });
-  assert.equal(r.ok, false);
-  assert.match(r.error, /401/);
-  const none = await fetchOwnSkus({});
-  assert.equal(none.ok, false);
-  assert.match(none.error, /OWN_SKUS_URL/);
-  const empty = await fetchOwnSkus({ url: 'http://m/own', useCache: false, fetchImpl: okFetch({ ozon: [], wb: [] }) });
-  assert.equal(empty.ok, false);
+test('список своих по API: Ozon (Client-Id + Api-Key) и WB (токен), ключи — в заголовках', async () => {
+  const calls = [];
+  const { list, errors } = await refreshOwn(KEYS, {}, { fetchImpl: fakeApi(calls), now: 1000 });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(list.ozon, ['5001307208', '5001307209', '5001307300']);
+  assert.deepEqual(list.wb, ['2015571886', '555555']);
+  assert.equal(list.ozonAt, 1000);
+  const oz = calls.find((c) => c.url.endsWith('/v3/product/info/list'));
+  assert.deepEqual(oz.body, { product_id: [11, 12] });
+  assert.equal(oz.headers['Client-Id'], '123456');
+  assert.equal(calls.find((c) => c.url.includes('wildberries')).headers.Authorization, KEYS.wb.token);
+});
+
+test('ключ Ozon не принят — ошибка по-русски, остаётся прошлый список, WB обновляется', async () => {
+  const saved = { ozon: ['1111111'], ozonAt: 5, wb: ['1'], wbAt: 5 };
+  const { list, errors } = await refreshOwn(KEYS, saved, { fetchImpl: fakeApi([], { ozonStatus: 401 }), now: 1000 });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^Ozon: ключ не принят/);
+  assert.deepEqual(list.ozon, ['1111111']);
+  assert.equal(list.ozonAt, 5);
+  assert.deepEqual(list.wb, ['2015571886', '555555']);
+});
+
+test('без ключей — ничего не запрашивается; обновление не чаще раза в 30 минут', async () => {
+  const calls = [];
+  const r = await refreshOwn({}, {}, { fetchImpl: fakeApi(calls) });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(r.list.ozon, []);
+  assert.equal(needsRefresh({}, {}), false);
+  assert.equal(needsRefresh(KEYS, {}, 0), true);
+  assert.equal(needsRefresh(KEYS, { ozonAt: 1, wbAt: 1 }, 1 + OWN_REFRESH_MS - 1), false);
+  assert.equal(needsRefresh(KEYS, { ozonAt: 1, wbAt: 1 }, 2 + OWN_REFRESH_MS), true);
 });
 
 test('Ozon: свой SKU и свой магазин убираются из TXT, чужие остаются', () => {
-  const own = mergeOwn({ ozon: new Set(['1111111']) }, localOwn({ mySkus: ['2222222'], mySellers: ['chaynyy-master-ozon', 'Чайный Мастер'] }, { 3333333: {} }));
+  const own = mergeOwn({ ozon: ['1111111'] }, localOwn({ mySkus: ['2222222'], mySellers: ['chaynyy-master-ozon', 'Чайный Мастер'] }, { 3333333: {} }));
   const list = [
     { sku: '1111111', seller: 'Вор' },                                   // из «Себестоимости»
     { sku: '2222222', seller: 'Вор' },                                   // из настроек
@@ -51,7 +79,7 @@ test('Ozon: свой SKU и свой магазин убираются из TXT,
 });
 
 test('Wildberries: свой артикул убирается (ключ wb<артикул>)', () => {
-  const own = mergeOwn({ wb: new Set(['2015571886']) }, localOwn({ wb: { myNms: ['555555'], mySellers: ['250142404'] } }));
+  const own = mergeOwn({ wb: ['2015571886'] }, localOwn({ wb: { myNms: ['555555'], mySellers: ['250142404'] } }));
   const list = [
     { sku: 'wb2015571886', mp: 'wb', nm: '2015571886' },
     { sku: 'wb555555', mp: 'wb', nm: '555555' },
@@ -61,15 +89,6 @@ test('Wildberries: свой артикул убирается (ключ wb<ар�
   const { kept, removed } = excludeOwn(list, 'wb', own);
   assert.deepEqual(wbNms(kept), ['777777']);
   assert.equal(removed.length, 3);
-});
-
-test('Менеджмент перестал отвечать — берётся последний полученный список', async () => {
-  clearOwnSkusCache();
-  await fetchOwnSkus({ url: 'http://m/own', fetchImpl: okFetch({ ozon: ['1111111'], wb: [] }), now: 0 });
-  const r = await fetchOwnSkus({ url: 'http://m/own', now: 60 * 60_000, fetchImpl: async () => { throw new Error('нет связи'); } });
-  assert.equal(r.ok, false);
-  assert.deepEqual([...r.ozon], ['1111111']);
-  assert.match(r.error, /нет связи; взят список/);
 });
 
 test('без списка своих — ничего не убирается', () => {

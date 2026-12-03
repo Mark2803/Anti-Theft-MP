@@ -17,7 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, wbNms, packSkus, skuTxtName } from './src/common/sku-txt.js';
-import { fetchOwnSkus, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
+import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
 import { testVision, PROVIDERS, PROVIDER_IDS } from './src/common/ai-providers.js';
@@ -37,9 +37,6 @@ const cfg = {
   agentToken: process.env.AGENT_TOKEN || '',
   // pc — робот работает только с компьютера: кнопки «Запустить» на сайте нет.
   runMode: process.env.RUN_MODE === 'pc' ? 'pc' : 'server',
-  // Свои SKU для последней проверки TXT — из «Менеджмента» (03.12.2026).
-  ownSkusUrl: process.env.OWN_SKUS_URL || '',
-  ownSkusToken: process.env.OWN_SKUS_TOKEN || '',
 };
 const PUBLIC = path.join(ROOT, 'public');
 
@@ -127,6 +124,28 @@ async function readBody(req, limit = 256 * 1024) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Неверный JSON'), { status: 400 }); }
 }
 
+// --- Свои SKU из API Ozon/WB (03.12.2026): ключи «только чтение», список — для проверки TXT ---
+async function readMpKeys() {
+  const k = await readJson(FILES.mpKeys, {});
+  return { ozon: k.ozon?.apiKey ? k.ozon : null, wb: k.wb?.token ? k.wb : null };
+}
+// Свой список: обновить по API, если старше 30 минут (force — сейчас). Возвращает { list, errors, keys }.
+async function ownSkuList(force = false) {
+  const keys = await readMpKeys();
+  const saved = await readJson(FILES.ownSkus, {});
+  if (!force && !needsRefresh(keys, saved)) return { list: saved, errors: [], keys };
+  const { list, errors } = await refreshOwn(keys, saved);
+  await update(FILES.ownSkus, {}, () => list);
+  return { list, errors, keys };
+}
+function mpKeysInfo(keys, list = {}) {
+  return {
+    ozon: { set: Boolean(keys.ozon), clientId: keys.ozon?.clientId || '', tail: keys.ozon ? keys.ozon.apiKey.slice(-4) : '' },
+    wb: { set: Boolean(keys.wb), tail: keys.wb ? keys.wb.token.slice(-4) : '' },
+    own: { ozon: (list.ozon || []).length, wb: (list.wb || []).length, ozonAt: list.ozonAt || 0, wbAt: list.wbAt || 0 },
+  };
+}
+
 // --- Данные Ozon ---
 async function ozonState() {
   const settings = normalizeSettings(await readJson(FILES.settings, DEFAULT_SETTINGS));
@@ -143,7 +162,8 @@ async function ozonState() {
   const sellers = sellersSummary(suspects, await readJson(FILES.sellers, {}));
   const keys = await readAiKeys();
   const ai = { providers: Object.fromEntries(PROVIDER_IDS.map((id) => [id, { ...PROVIDERS[id], set: Boolean(keys[id]?.key), tail: keys[id]?.key ? keys[id].key.slice(-4) : '', folder: keys[id]?.folder || '' }])) };
-  return { today: mskDate(), version: APP_VERSION, ai, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), summaryByMp: { ozon: summarize(suspects.filter((x) => x.mp !== 'wb')), wb: summarize(suspects.filter((x) => x.mp === 'wb')) }, suspects, originals, runs, run, statuses: STATUSES };
+  const mpKeys = mpKeysInfo(await readMpKeys(), await readJson(FILES.ownSkus, {}));
+  return { today: mskDate(), version: APP_VERSION, ai, mpKeys, runMode: cfg.runMode, sellers, quality: decisionStats(suspects), learning: modelSummary(learnModel(suspects)), settings, plan: pagesForDay(settings), summary: summarize(suspects), summaryByMp: { ozon: summarize(suspects.filter((x) => x.mp !== 'wb')), wb: summarize(suspects.filter((x) => x.mp === 'wb')) }, suspects, originals, runs, run, statuses: STATUSES };
 }
 
 function startScan() {
@@ -260,6 +280,38 @@ const server = http.createServer(async (req, res) => {
         let found = false;
         await update(FILES.suspects, {}, (all) => { if (all[m[1]]) { found = true; all[m[1]] = applyUserEdit(all[m[1]], edit); } });
         return found ? send(res, 200, { ok: true }) : fail(res, 404, 'NOT_FOUND', 'Такой карточки нет в списке');
+      }
+
+      // Ключи API Ozon и WB «только чтение» (03.12.2026): по ним «Антивор» сам узнаёт свои SKU и убирает их из TXT.
+      // { ozonClientId, ozonApiKey } и/или { wbToken }; { remove: 'ozon' | 'wb' } — удалить. Файл data/ozon/mp-keys.json (права 600).
+      if (p === '/api/ozon/mp-keys' && req.method === 'POST') {
+        const b = await readBody(req);
+        const k = await readJson(FILES.mpKeys, {});
+        const clientId = String(b.ozonClientId ?? '').trim();
+        const apiKey = String(b.ozonApiKey ?? '').trim();
+        const token = String(b.wbToken ?? '').trim();
+        if (b.remove === 'ozon') delete k.ozon;
+        else if (b.remove === 'wb') delete k.wb;
+        if (clientId || apiKey) {
+          if (!/^\d{3,12}$/.test(clientId || k.ozon?.clientId || '')) return fail(res, 400, 'BAD', 'Client-Id Ozon — только цифры (в кабинете Ozon: Настройки → Seller API)');
+          if (apiKey && (apiKey.length < 20 || /\s/.test(apiKey))) return fail(res, 400, 'BAD', 'Похоже, API-ключ Ozon вставлен не целиком');
+          if (!apiKey && !k.ozon?.apiKey) return fail(res, 400, 'BAD', 'Вставьте и API-ключ Ozon');
+          k.ozon = { clientId: clientId || k.ozon.clientId, apiKey: apiKey || k.ozon.apiKey, at: new Date().toISOString() };
+        }
+        if (token) {
+          if (token.length < 40 || /\s/.test(token)) return fail(res, 400, 'BAD', 'Похоже, токен Wildberries вставлен не целиком');
+          k.wb = { token, at: new Date().toISOString() };
+        }
+        writeFileSync(FILES.mpKeys, JSON.stringify(k), { mode: 0o600 });
+        // Новый ключ — сразу загрузить список своих (старый по этому маркетплейсу сбрасываем).
+        await update(FILES.ownSkus, {}, (o) => ({ ...o, ...(apiKey || clientId || b.remove === 'ozon' ? { ozon: [], ozonAt: 0 } : {}), ...(token || b.remove === 'wb' ? { wb: [], wbAt: 0 } : {}) }));
+        const own = await ownSkuList(true);
+        return send(res, 200, { ok: !own.errors.length, errors: own.errors, info: mpKeysInfo(own.keys, own.list) });
+      }
+      // «Проверить»: загрузить список своих SKU по сохранённым ключам прямо сейчас.
+      if (p === '/api/ozon/mp-keys/test' && req.method === 'POST') {
+        const own = await ownSkuList(true);
+        return send(res, 200, { ok: !own.errors.length, errors: own.errors, info: mpKeysInfo(own.keys, own.list) });
       }
 
       // Ключи ИИ: у каждого провайдера свой (DeepSeek, Яндекс, OpenAI, Gemini, Claude). Марк меняет их в любой момент,
@@ -392,10 +444,10 @@ const server = http.createServer(async (req, res) => {
         const st = url.searchParams.get('view') || 'all';
         const mp = url.searchParams.get('mp') === 'wb' ? 'wb' : 'ozon'; // ВБ — артикулы находок ВБ (02.12.2026)
         const all = exportList(await readJson(FILES.suspects, {}), st).filter((x) => (x.mp === 'wb' || /^wb/.test(String(x.sku))) === (mp === 'wb'));
-        // Последний этап (03.12.2026): свои SKU в файл не попадают — сверка со списком из «Менеджмента» и с настройками.
+        // Последний этап (03.12.2026): свои SKU в файл не попадают — сверка со списком из API Ozon/WB (ключи «только чтение») и с настройками.
         const settings = normalizeSettings(await readJson(FILES.settings, DEFAULT_SETTINGS));
-        const remote = await fetchOwnSkus({ url: cfg.ownSkusUrl, token: cfg.ownSkusToken });
-        const { kept: list, removed } = excludeOwn(all, mp, mergeOwn(remote, localOwn(settings, await readJson(FILES.originals, {}))));
+        const own = await ownSkuList();
+        const { kept: list, removed } = excludeOwn(all, mp, mergeOwn(own.list, localOwn(settings, await readJson(FILES.originals, {}))));
         if (removed.length) console.warn(`TXT ${mp}: убраны свои SKU (${removed.length}): ${removed.map((r) => r.code).join(' ')}`);
         const files = packSkus(mp === 'wb' ? wbNms(list) : ozonSkus(list));
         const day = mskDate();
@@ -405,9 +457,12 @@ const server = http.createServer(async (req, res) => {
             limit: SKU_TXT_LIMIT,
             files: files.map((t, i) => ({ name: skuTxtName(st, day, i + 1, mp), chars: t.length, count: t.split(' ').length })),
             removed,
-            ownCheck: remote.ok
-              ? { ok: true, ozon: remote.ozon.size, wb: remote.wb.size }
-              : { ok: false, error: remote.error },
+            // Проверка по API этого маркетплейса: ключа нет / ошибка (взят прошлый список) / всё хорошо.
+            ownCheck: {
+              configured: Boolean(mp === 'wb' ? own.keys.wb : own.keys.ozon),
+              count: (own.list[mp] || []).length,
+              errors: own.errors.filter((e) => e.startsWith(mp === 'wb' ? 'Wildberries' : 'Ozon')),
+            },
           });
         }
         const n = Number(part);

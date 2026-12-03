@@ -162,8 +162,10 @@
 ## Свои SKU не попадают в TXT (03.12.2026, просьба Марка «чтобы я сам на себя случайно не пожаловался»)
 - Последний этап выгрузки «SKU копий (TXT)» / «Артикулы копий (TXT)»: `src/common/own-skus.js` → `excludeOwn` убирает из списка
   свои SKU Ozon / артикулы WB и находки своего магазина (`mySellers`, `wb.mySellers` — по названию, slug из ссылки, номеру продавца ВБ).
-- Свои SKU: «Менеджмент» (репозиторий Managment, «Товары и остатки» = вкладка «Себестоимость») — `GET /management/api/own-skus`
-  (`OWN_SKUS_URL`, ключ `OWN_SKUS_TOKEN` в заголовке `X-Service-Token`, тот же ключ в `backend/.env` Менеджмента), список
-  кэшируется на 10 минут, при ошибке — последний полученный; плюс `settings.mySkus`, `originals`, `wb.myNms`.
-- `export-sku` (без `part`) отдаёт `removed` [{ code, why }] и `ownCheck` { ok, ozon, wb | error }; страница пишет, сколько убрано,
-  и предупреждает, если список из «Менеджмента» не получен. Файлы (`part=N`) собираются уже без своих SKU.
+- Свои SKU (решение Марка: «Антивор» берёт их сам, **без связи с «Менеджментом»**): API Ozon (`/v3/product/list` +
+  `/v3/product/info/list` → `sku`, `fbo_sku`, `fbs_sku`, `sources[].sku`) и WB (`content-api /content/v2/get/cards/list` → nmID)
+  с ключами «только чтение». Ключи — блок «Ваши SKU не попадают в TXT» на странице (`POST /api/ozon/mp-keys`, `/mp-keys/test`),
+  файл `data/ozon/mp-keys.json` (права 600, наружу — последние 4 знака). Список — `data/ozon/own-skus.json`, обновляется
+  не чаще раза в 30 минут при выгрузке; при ошибке API — прошлый список. Плюс `settings.mySkus`, `originals`, `wb.myNms`.
+- `export-sku` (без `part`) отдаёт `removed` [{ code, why }] и `ownCheck` { configured, count, errors }; страница пишет, сколько
+  убрано, и предупреждает, если ключ не введён или API не ответил. Файлы (`part=N`) собираются уже без своих SKU.

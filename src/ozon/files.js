@@ -16,6 +16,9 @@ export const FILES = {
   lock: path.join(DIR, 'scan.lock'),
   log: path.join(DIR, 'last-run.log'),
   aiKey: path.join(DIR, 'ai-key.json'),   // старый файл: ключ Claude (переносится в ai-keys.json)
+  // Ключи API Ozon/WB «только чтение» — для списка своих SKU (03.12.2026); права 600, наружу — последние 4 знака.
+  mpKeys: path.join(DIR, 'mp-keys.json'),
+  ownSkus: path.join(DIR, 'own-skus.json'), // свои SKU Ozon / артикулы WB из API { ozon, wb, ozonAt, wbAt }
   aiKeys: path.join(DIR, 'ai-keys.json'), // ключи ИИ по провайдерам { deepseek: { key, folder, at }, … }; наружу — только последние 4 знака
 };
 
