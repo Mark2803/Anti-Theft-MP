@@ -17,6 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, wbNms, packSkus, skuTxtName } from './src/common/sku-txt.js';
+import { fetchOwnSkus, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
 import { testVision, PROVIDERS, PROVIDER_IDS } from './src/common/ai-providers.js';
@@ -36,6 +37,9 @@ const cfg = {
   agentToken: process.env.AGENT_TOKEN || '',
   // pc — робот работает только с компьютера: кнопки «Запустить» на сайте нет.
   runMode: process.env.RUN_MODE === 'pc' ? 'pc' : 'server',
+  // Свои SKU для последней проверки TXT — из «Менеджмента» (03.12.2026).
+  ownSkusUrl: process.env.OWN_SKUS_URL || '',
+  ownSkusToken: process.env.OWN_SKUS_TOKEN || '',
 };
 const PUBLIC = path.join(ROOT, 'public');
 
@@ -387,12 +391,24 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/ozon/export-sku' && req.method === 'GET') {
         const st = url.searchParams.get('view') || 'all';
         const mp = url.searchParams.get('mp') === 'wb' ? 'wb' : 'ozon'; // ВБ — артикулы находок ВБ (02.12.2026)
-        const list = exportList(await readJson(FILES.suspects, {}), st);
+        const all = exportList(await readJson(FILES.suspects, {}), st).filter((x) => (x.mp === 'wb' || /^wb/.test(String(x.sku))) === (mp === 'wb'));
+        // Последний этап (03.12.2026): свои SKU в файл не попадают — сверка со списком из «Менеджмента» и с настройками.
+        const settings = normalizeSettings(await readJson(FILES.settings, DEFAULT_SETTINGS));
+        const remote = await fetchOwnSkus({ url: cfg.ownSkusUrl, token: cfg.ownSkusToken });
+        const { kept: list, removed } = excludeOwn(all, mp, mergeOwn(remote, localOwn(settings, await readJson(FILES.originals, {}))));
+        if (removed.length) console.warn(`TXT ${mp}: убраны свои SKU (${removed.length}): ${removed.map((r) => r.code).join(' ')}`);
         const files = packSkus(mp === 'wb' ? wbNms(list) : ozonSkus(list));
         const day = mskDate();
         const part = url.searchParams.get('part');
         if (part === null) {
-          return send(res, 200, { limit: SKU_TXT_LIMIT, files: files.map((t, i) => ({ name: skuTxtName(st, day, i + 1, mp), chars: t.length, count: t.split(' ').length })) });
+          return send(res, 200, {
+            limit: SKU_TXT_LIMIT,
+            files: files.map((t, i) => ({ name: skuTxtName(st, day, i + 1, mp), chars: t.length, count: t.split(' ').length })),
+            removed,
+            ownCheck: remote.ok
+              ? { ok: true, ozon: remote.ozon.size, wb: remote.wb.size }
+              : { ok: false, error: remote.error },
+          });
         }
         const n = Number(part);
         if (!Number.isInteger(n) || n < 1 || n > files.length) return fail(res, 404, 'NOT_FOUND', 'Нет такого файла');

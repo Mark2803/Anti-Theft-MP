@@ -61,9 +61,9 @@ async function api(p, opt = {}) {
   if (!res.ok) throw Object.assign(new Error(body?.error?.message || (typeof body?.error === 'string' ? body.error : '') || `Ошибка ${res.status}`), { status: res.status });
   return body;
 }
-function toast(msg) {
+function toast(msg, ms = 3500) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3500);
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms);
 }
 const pic = (u) => (u ? `<img loading="lazy" src="${esc(u)}" alt="">` : '<div class="noimg">нет фото</div>');
 const fmtDate = (d) => (d ? d.split('-').reverse().join('.') : '—');
@@ -758,8 +758,12 @@ $('#sku-txt').addEventListener('click', async (e) => {
   const view = e.currentTarget.dataset.view || 'all';
   try {
     const q = `view=${encodeURIComponent(view)}&mp=${mp}`;
-    const { files } = await api(`ozon/export-sku?${q}`);
-    if (!files.length) return toast(mp === 'wb' ? 'В этом списке нет артикулов копий Wildberries' : 'В этом списке нет SKU копий Ozon');
+    const { files, removed = [], ownCheck } = await api(`ozon/export-sku?${q}`);
+    // Последняя проверка (03.12.2026): свои SKU в файл не попадают. Говорим, сколько убрано и откуда взят список своих.
+    const own = (removed.length ? `Убраны ваши ${mp === 'wb' ? 'артикулы' : 'SKU'} (${removed.length}): ${removed.map((r) => r.code).join(' ')}. ` : '')
+      + (ownCheck && !ownCheck.ok ? `Внимание: список ваших SKU из «Менеджмента» не получен (${ownCheck.error}) — сверено только с настройками «Антивора». ` : '');
+    const ms = own ? 12000 : 3500;
+    if (!files.length) return toast(own + (mp === 'wb' ? 'В этом списке нет артикулов копий Wildberries' : 'В этом списке нет SKU копий Ozon'), ms);
     for (let i = 0; i < files.length; i++) {
       const a = document.createElement('a');
       a.href = `api/ozon/export-sku?${q}&part=${i + 1}${PC ? `&k=${KEY}` : ''}`;
@@ -768,6 +772,6 @@ $('#sku-txt').addEventListener('click', async (e) => {
       if (i < files.length - 1) await new Promise((r) => setTimeout(r, 400));
     }
     const n = files.reduce((t, f) => t + f.count, 0);
-    toast(`Скачано файлов: ${files.length} (${mp === 'wb' ? 'артикулов' : 'SKU'}: ${n})`);
+    toast(`${own}Скачано файлов: ${files.length} (${mp === 'wb' ? 'артикулов' : 'SKU'}: ${n})`, ms);
   } catch (err) { toast(err.message); }
 });
