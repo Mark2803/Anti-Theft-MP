@@ -95,6 +95,27 @@ if ! grep -q '^AGENT_TOKEN=.\{32,\}' .env; then
   echo "Создан ключ робота AGENT_TOKEN."
 fi
 grep -q '^RUN_MODE=' .env || echo "RUN_MODE=pc" >> .env
+# Свои SKU для TXT (03.12.2026): общий ключ «Антивора» и «Менеджмента» — создаётся сам и вписывается в оба .env.
+MGMT_ENV=/home/$U/managment/backend/.env
+grep -q '^OWN_SKUS_URL=.' .env || { sed -i '/^OWN_SKUS_URL=/d' .env; echo "OWN_SKUS_URL=http://127.0.0.1:3100/management/api/own-skus" >> .env; }
+if ! grep -q '^OWN_SKUS_TOKEN=.\{32,\}' .env; then
+  KEY=$(grep -s '^OWN_SKUS_TOKEN=' "$MGMT_ENV" | cut -d= -f2- || true)
+  [ ${#KEY} -ge 32 ] || KEY=$(openssl rand -hex 32)
+  sed -i '/^OWN_SKUS_TOKEN=/d' .env
+  echo "OWN_SKUS_TOKEN=$KEY" >> .env
+  echo "Создан ключ OWN_SKUS_TOKEN (свои SKU из «Менеджмента»)."
+fi
+KEY=$(grep '^OWN_SKUS_TOKEN=' .env | cut -d= -f2-)
+if [ -f "$MGMT_ENV" ]; then
+  if ! grep -qx "OWN_SKUS_TOKEN=$KEY" "$MGMT_ENV"; then
+    sed -i '/^OWN_SKUS_TOKEN=/d' "$MGMT_ENV"
+    echo "OWN_SKUS_TOKEN=$KEY" >> "$MGMT_ENV"
+    systemctl restart management-backend 2>/dev/null || true
+    echo "Ключ OWN_SKUS_TOKEN вписан в «Менеджмент», служба management-backend перезапущена."
+  fi
+else
+  echo "Не нашёл $MGMT_ENV — свои SKU будут браться только из настроек «Антивора»."
+fi
 chown $U:$U .env && chmod 600 .env
 # Путь к Chrome — в .env (меняем только эту строку).
 if [ -n "$CHROME_BIN" ]; then
@@ -133,4 +154,5 @@ if grep -q '^RUN_MODE=pc' .env; then
 else
   echo "Ночной робот: $(systemctl list-timers anti-theft-ozon.timer --no-legend | awk '{print "следующий запуск " $1, $2, $3}')"
 fi
+echo "Свои SKU:     $(curl -s -o /dev/null -w '%{http_code}' -H "X-Service-Token: $(grep '^OWN_SKUS_TOKEN=' .env | cut -d= -f2-)" http://127.0.0.1:3100/management/api/own-skus) (200 — «Менеджмент» отдаёт список своих SKU)"
 echo "Готово."
