@@ -117,7 +117,10 @@ function send(res, status, body, type = 'application/json; charset=utf-8', extra
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC, ...extra });
   res.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
 }
-const fail = (res, status, code, message) => send(res, status, { error: { code, message } });
+const fail = (res, status, code, message) => {
+  if (String(res.req?.url || '').includes('/mp-keys')) console.warn(`Ключи Ozon/WB: отказ ${status} — ${message}`);
+  return send(res, status, { error: { code, message } });
+};
 async function readBody(req, limit = 256 * 1024) {
   let size = 0; const chunks = [];
   for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('Слишком большой запрос'), { status: 413 }); chunks.push(c); }
@@ -286,6 +289,8 @@ const server = http.createServer(async (req, res) => {
       // { ozonClientId, ozonApiKey } и/или { wbToken }; { remove: 'ozon' | 'wb' } — удалить. Файл data/ozon/mp-keys.json (права 600).
       if (p === '/api/ozon/mp-keys' && req.method === 'POST') {
         const b = await readBody(req);
+        // В журнал службы (journalctl -u anti-theft) — что пришло, без самих ключей: так видно, доходит ли сохранение.
+        console.warn(`Ключи Ozon/WB: сохранение — Client-Id ${b.ozonClientId ? `${String(b.ozonClientId).trim().length} знаков` : 'пусто'}, ключ Ozon ${b.ozonApiKey ? `${String(b.ozonApiKey).trim().length} знаков` : 'пусто'}, токен WB ${b.wbToken ? `${String(b.wbToken).trim().length} знаков` : 'пусто'}${b.remove ? `, удалить ${b.remove}` : ''}`);
         const k = await readJson(FILES.mpKeys, {});
         // Чистим то, что часто прилипает при копировании: пробелы, кавычки, «Bearer », «Api-Key:».
         const clean = (v) => String(v ?? '').trim().replace(/^["'«]+|["'»]+$/g, '').replace(/^(bearer|api-key:?|client-id:?)\s+/i, '').trim();
@@ -305,9 +310,11 @@ const server = http.createServer(async (req, res) => {
           k.wb = { token, at: new Date().toISOString() };
         }
         writeFileSync(FILES.mpKeys, JSON.stringify(k), { mode: 0o600 });
+        console.warn(`Ключи Ozon/WB: записаны (${FILES.mpKeys})`);
         // Новый ключ — сразу загрузить список своих (старый по этому маркетплейсу сбрасываем).
         await update(FILES.ownSkus, {}, (o) => ({ ...o, ...(apiKey || clientId || b.remove === 'ozon' ? { ozon: [], ozonAt: 0 } : {}), ...(token || b.remove === 'wb' ? { wb: [], wbAt: 0 } : {}) }));
         const own = await ownSkuList(true);
+        console.warn(`Ключи Ozon/WB: своих SKU Ozon ${(own.list.ozon || []).length}, WB ${(own.list.wb || []).length}${own.errors.length ? `; ошибки: ${own.errors.join('; ')}` : ''}`);
         return send(res, 200, { ok: !own.errors.length, errors: own.errors, info: mpKeysInfo(own.keys, own.list) });
       }
       // «Проверить»: загрузить список своих SKU по сохранённым ключам прямо сейчас.
