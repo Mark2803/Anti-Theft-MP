@@ -157,3 +157,85 @@ test('прогон ВБ: без своих фото и без карточек O
   const res = await main({ repo, lockFile: path.join(dir, 'wb.lock'), logFile: path.join(dir, 'wb.log'), cacheDir: path.join(dir, 'c'), modelDir: dir, makeClient: () => client, loadNet: async () => fakeNet() });
   assert.match(res.error, /нет своих фото/);
 });
+
+// 04.12.2026, Марк: «некоторые продавцы ставят обложку свою, а все остальные фото, инфографики мои».
+test('прогон ВБ: обложка чужая, а фото внутри карточки — ваше: находка с пометкой, какое фото совпало', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-'));
+  const photos = path.join(dir, 'photos');
+  (await import('node:fs')).mkdirSync(photos);
+  writeFileSync(path.join(photos, 'cover.jpg'), 'cover'.padEnd(2000, ' '));
+  writeFileSync(path.join(photos, 'info.jpg'), 'info'.padEnd(2000, ' '));
+  const img = (nm, k) => `https://b/${nm}/images/c516x688/${k}.webp`;
+  const pics = {
+    // 601: своя обложка, 3-е фото — наша инфографика → копия по 3-му фото.
+    [img(601, 1)]: 'их-обложка-601', [img(601, 2)]: 'их-2', [img(601, 3)]: 'info',
+    // 602: своя обложка, внутри ничего нашего → не копия, запомнена с deep.
+    [img(602, 1)]: 'их-обложка-602', [img(602, 2)]: 'их-602-2',
+    // 603: далеко в выдаче (место 3 > innerTop 2) → внутренние фото не смотрим, хотя там наше.
+    [img(603, 1)]: 'их-обложка-603', [img(603, 2)]: 'info',
+    // 604: в памяти с прошлого прогона (обложка не копия, внутри не смотрели) → обложку не качаем, смотрим внутрь.
+    [img(604, 2)]: 'cover',
+  };
+  const downloaded = [];
+  const client = {
+    pages: 0, images: 0, start: async () => {}, close: async () => {},
+    imageRgb: async (bytes) => new Uint8Array(Buffer.from(String(bytes).trim())),
+    imageBytes: async (url) => { downloaded.push(url); if (!pics[url]) throw new Error('404'); return Buffer.from(pics[url]); },
+    photoUrl: async () => '',
+    photoSearch: async () => ({ id: 'X', url: 'u', items: [
+      { nm: '601', title: 'Смола', supplier: 'A', supplierId: '1', pics: 6, rank: 1, image: img(601, 1) },
+      { nm: '602', title: 'Чай', supplier: 'B', supplierId: '2', pics: 2, rank: 2, image: img(602, 1) },
+      { nm: '603', title: 'Чай', supplier: 'C', supplierId: '3', pics: 2, rank: 3, image: img(603, 1) },
+      { nm: '604', title: 'Чай', supplier: 'D', supplierId: '4', pics: 3, rank: 1, image: img(604, 1) },
+    ] }),
+  };
+  const data = {
+    settings: { mySkus: [], wb: { photoDir: photos, photosPerRun: 1, innerTop: 2, innerPhotos: 5 } },
+    originals: {}, suspects: {}, seen: { wb604: { img: img(604, 1), at: '2026-12-03', v: 1, cos: 10 } },
+  };
+  const repo = fakeRepo(data);
+  const res = await main({ repo, lockFile: path.join(dir, 'l'), logFile: path.join(dir, 'log'), cacheDir: path.join(dir, 'c'), modelDir: dir, makeClient: () => client, loadNet: async () => fakeNet(), now: new Date('2026-12-04T10:00:00Z') });
+  assert.equal(res.error, '');
+  const got = Object.fromEntries(repo.out.suspects.map((s) => [s.nm, s]));
+  assert.deepEqual(Object.keys(got).sort(), ['601', '604']);
+  assert.equal(got['601'].theirPhoto, 3);
+  assert.equal(got['601'].pair.theirs, img(601, 3));
+  assert.equal(got['601'].image, img(601, 1), 'в карточке находки — их обложка');
+  assert.equal(got['601'].originalSku, 'info.jpg');
+  assert.match(got['601'].source, /3-е фото/);
+  assert.match(got['601'].how, /обложка у них своя/);
+  assert.equal(got['604'].theirPhoto, 2);
+  assert.ok(!downloaded.includes(img(601, 4)), 'после совпадения дальше не качаем');
+  assert.ok(!downloaded.includes(img(603, 2)), 'товар ниже innerTop — только обложка');
+  assert.ok(!downloaded.includes(img(604, 1)), 'обложку из памяти не качаем снова');
+  assert.equal(repo.out.seen.wb602.deep, 1);
+  assert.ok(!repo.out.seen.wb603.deep);
+  assert.equal(repo.out.runs[0].innerFound, 2);
+  assert.equal(repo.out.runs[0].inner, 4); // 601: 2,3; 602: 2; 604: 2
+});
+
+test('прогон ВБ: предел фото внутри карточек за прогон и выключатель', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-'));
+  const photos = path.join(dir, 'photos');
+  (await import('node:fs')).mkdirSync(photos);
+  writeFileSync(path.join(photos, 'cover.jpg'), 'cover'.padEnd(2000, ' '));
+  const img = (nm, k) => `https://b/${nm}/images/c516x688/${k}.webp`;
+  const run = async (wb) => {
+    const downloaded = [];
+    const client = {
+      pages: 0, images: 0, start: async () => {}, close: async () => {},
+      imageRgb: async (bytes) => new Uint8Array(Buffer.from(String(bytes).trim())),
+      imageBytes: async (url) => { downloaded.push(url); return Buffer.from(url.endsWith('/1.webp') ? `x${url}` : 'чужое'); },
+      photoUrl: async () => '',
+      photoSearch: async () => ({ id: 'X', url: 'u', items: [1, 2, 3].map((n) => ({ nm: `70${n}`, title: '', supplier: '', supplierId: '', pics: 4, rank: n, image: img(`70${n}`, 1) })) }),
+    };
+    const repo = fakeRepo({ settings: { mySkus: [], wb: { photoDir: photos, ...wb } }, originals: {}, suspects: {}, seen: {} });
+    await main({ repo, lockFile: path.join(dir, 'l'), logFile: path.join(dir, 'log'), cacheDir: path.join(dir, 'c'), modelDir: dir, makeClient: () => client, loadNet: async () => fakeNet() });
+    return { downloaded: downloaded.filter((u) => !u.endsWith('/1.webp')), run: repo.out.runs[0] };
+  };
+  const a = await run({ innerPhotos: 3, innerMaxPerRun: 7 });
+  assert.equal(a.downloaded.length, 6, 'две карточки по 3 фото, третья не влезла в предел 7');
+  assert.match(a.run.notes.join('\n'), /предел 7 фото/);
+  const b = await run({ morePhotos: false });
+  assert.equal(b.downloaded.length, 0);
+});

@@ -8,8 +8,11 @@
 //  2. отпечатки нейросети SSCD для своих фото (та же сеть и тот же порог 75 %, что у Ozon);
 //  3. для каждого фото этого прогона: загрузка файла в поиск по фото ВБ (рамка — на всё фото),
 //     данные ~250 товаров выдачи (артикул, название, продавец);
-//  4. обложка каждого чужого товара → нейросеть → сходство с вашими фото; 60–75 % — сверяются и другие
-//     фото карточки; ≥ 75 % — запись в общий список «Проверить» (статус «Новая», метка ВБ, артикул и продавец).
+//  4. обложка каждого чужого товара → нейросеть → сходство с вашими фото; ≥ 75 % — запись в общий список
+//     «Проверить» (статус «Новая», метка ВБ, артикул и продавец);
+//  5. обложка не копия — фото внутри карточки (2-е … wb.innerPhotos+1-е): у первых wb.innerTop товаров выдачи
+//     и у всех с обложкой 60–75 %, не больше wb.innerMaxPerRun фото за прогон (04.12.2026: вор ставит свою обложку,
+//     а слайды и инфографику оставляет ваши). В находке theirPhoto — какое фото их карточки совпало.
 import { appendFileSync, writeFileSync, mkdirSync, unlinkSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { mskDate, daysBetween } from '../common/env.js';
@@ -82,7 +85,7 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
     try { appendFileSync(logFile, `${line}\n`); } catch { /* нет папки */ }
   };
   const startedAt = new Date().toISOString();
-  const stats = { pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, photos: 0, own: 0, cached: 0, already: 0, results: 0, mine: 0 };
+  const stats = { inner: 0, innerFound: 0, pages: 0, images: 0, candidates: 0, detailed: 0, found: 0, rechecked: 0, removed: 0, photos: 0, own: 0, cached: 0, already: 0, results: 0, mine: 0 };
   const notes = [];
   let error = '';
   let client = null;
@@ -149,6 +152,7 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
     let seenNew = {};
     const flushSeen = async () => { if (Object.keys(seenNew).length) { await repo.saveSeen(seenNew); seenNew = {}; } };
     const checked = new Set(); // артикулы, уже сверенные в этом прогоне
+    let budgetNoted = false;
 
     // --- 3. Поиск по фото ---
     stage = { n: 3, of: 3, name: 'Поиск по фото Wildberries', done: 0, total: plan.length };
@@ -167,9 +171,38 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
       const items = res.items.slice(0, wb.maxResults);
       stats.results += items.length;
       log(`Поиск по фото (${job.label}): товаров в выдаче ${res.items.length} — ${res.url}`);
-      let mineN = 0; let already = 0; let skipped = 0; let found = 0; let near = 0;
+      let mineN = 0; let already = 0; let skipped = 0; let found = 0;
+      const later = []; // обложка не копия — кандидаты на сверку фото внутри карточки
+      // Копия найдена: в общий список. b.k — какое фото ИХ карточки совпало (1 — обложка).
+      const addFound = async (x, key, b, cover) => {
+        const pct = Math.round(b.c * 100);
+        const inner = b.k > 1;
+        const how = inner
+          ? `нейросеть: ваше фото — ${b.k}-е фото чужой карточки ВБ (${pct} %), обложка у них своя — проверьте глазами`
+          : `нейросеть: ваше фото у чужой карточки ВБ (${pct} %) — проверьте глазами`;
+        const s = newSuspect({
+          sku: key, now, source: `ВБ по фото (${job.label})${inner ? `, совпало ${b.k}-е фото их карточки` : ''}`,
+          match: { photo: pct, text: 0, pair: { mine: b.o.mineUrl, theirs: b.url }, how },
+          product: { title: x.title, seller: x.supplier, sellerUrl: sellerUrl(x.supplierId), images: [{ url: cover }] },
+          original: { sku: b.o.origSku, title: b.o.origTitle },
+        });
+        Object.assign(s, { mp: 'wb', nm: x.nm, url: productUrl(x.nm), sellerId: x.supplierId, mineFile: b.o.mineUrl ? '' : b.o.label, theirPhoto: b.k });
+        await repo.addSuspect(s);
+        suspects[key] = s;
+        stats.found++; found++;
+        if (inner) stats.innerFound++;
+        log(`★ Копия на ВБ: артикул ${x.nm} (место ${x.rank}), ${pct} %${inner ? ` по ${b.k}-му фото карточки (обложка не совпала)` : ''}, продавец «${x.supplier}» (${x.supplierId}), «${x.title.slice(0, 60)}» — моё: ${b.o.label}`);
+      };
+      const remember = async (key, cover, c, deep = 0) => {
+        seenNew[key] = { img: cover, at: today, v: SEEN_V, cos: Math.round(c * 100), ...(deep ? { deep } : {}) };
+        if (Object.keys(seenNew).length >= 20) await flushSeen();
+      };
+      // Сверять ли фото внутри карточки (кроме бюджета прогона): обложка похожа наполовину или товар в верху выдачи.
+      const wantInner = (x, c) => wb.morePhotos && x.pics > 1 && (c >= 0.6 || x.rank <= wb.innerTop);
+
+      // Проход 1: обложки.
       for (const [i, x] of items.entries()) {
-        if (i % 10 === 0) await progress(`Поиск по фото ВБ: ${job.label} — сверяю ${i + 1} из ${items.length}`);
+        if (i % 10 === 0) await progress(`Поиск по фото ВБ: ${job.label} — сверяю обложки ${i + 1} из ${items.length}`);
         const key = wbKey(x.nm);
         if (checked.has(x.nm)) continue;
         checked.add(x.nm);
@@ -181,37 +214,53 @@ export async function main({ repo, clientOptions = {}, lockFile, logFile, where 
         try { if (!cover) cover = await client.photoUrl(x.nm, 1); } catch (e) { if (e instanceof BlockedError) throw e; }
         if (!cover) { log(`    ${x.nm}: не нашёл адрес фото — пропускаю`); continue; }
         // Уже сверяли раньше то же самое фото и это была не копия — не скачиваем снова (30 дней).
+        // Фото внутри карточки тогда не сверялись (старый прогон) — обложку не качаем, а внутренние фото сверим.
         const s0 = seen[key];
-        if (s0 && s0.v === SEEN_V && s0.img === cover && daysBetween(s0.at, today) < 30) { stats.cached++; continue; }
+        if (s0 && s0.v === SEEN_V && s0.img === cover && daysBetween(s0.at, today) < 30) {
+          const c0 = (s0.cos || 0) / 100;
+          if (s0.deep || c0 >= 0.6 || !wantInner(x, c0)) { stats.cached++; continue; }
+          later.push({ x, key, cover, b: { c: c0, o: null, url: cover, k: 1 } });
+          continue;
+        }
         let b;
         try { b = { ...best(await embedUrl(cover)), url: cover, k: 1 }; } catch (e) { if (e instanceof BlockedError) throw e; continue; }
         stats.detailed++;
-        // Обложка похожа наполовину — вор мог поставить ваше фото вторым-третьим слайдом.
-        if (b.c < copy && b.c >= 0.6 && wb.morePhotos && x.pics > 1) {
-          near++;
-          for (let p = 2; p <= Math.min(x.pics, 6) && b.c < copy; p++) {
-            try { const u = otherPhoto(cover, p); const m = best(await embedUrl(u)); if (m.c > b.c) b = { ...m, url: u, k: p }; } catch (e) { if (e instanceof BlockedError) throw e; }
-          }
+        if (b.c >= copy) { await addFound(x, key, b, cover); continue; }
+        if (wantInner(x, b.c)) later.push({ x, key, cover, b });
+        else await remember(key, cover, b.c);
+      }
+
+      // Проход 2: фото внутри карточки (2-е, 3-е, …) — вор мог поставить свою обложку, а слайды и инфографику оставить ваши.
+      // Сначала товары с обложкой, похожей наполовину, потом — по месту в выдаче.
+      later.sort((a, z) => (z.b.c >= 0.6) - (a.b.c >= 0.6) || a.x.rank - z.x.rank);
+      let inner = 0;
+      for (const [i, it] of later.entries()) {
+        const { x, key, cover } = it;
+        let b = it.b;
+        const last = Math.min(x.pics, 1 + wb.innerPhotos);
+        if (stats.inner + (last - 1) > wb.innerMaxPerRun) {
+          if (!budgetNoted) { budgetNoted = true; notes.push(`Фото внутри карточек: достигнут предел ${wb.innerMaxPerRun} фото за прогон — остальные карточки сверены только по обложке`); }
+          await remember(key, cover, b.c);
+          continue;
         }
-        if (b.c < copy) { seenNew[key] = { img: cover, at: today, v: SEEN_V, cos: Math.round(b.c * 100) }; if (Object.keys(seenNew).length >= 20) await flushSeen(); continue; }
-        const pct = Math.round(b.c * 100);
-        const how = `нейросеть: ваше фото у чужой карточки ВБ (${pct} %) — проверьте глазами`;
-        const s = newSuspect({
-          sku: key, now, source: `ВБ по фото (${job.label})${b.k > 1 ? `, совпало ${b.k}-е фото их карточки` : ''}`,
-          match: { photo: pct, text: 0, pair: { mine: b.o.mineUrl, theirs: b.url }, how },
-          product: { title: x.title, seller: x.supplier, sellerUrl: sellerUrl(x.supplierId), images: [{ url: cover }] },
-          original: { sku: b.o.origSku, title: b.o.origTitle },
-        });
-        Object.assign(s, { mp: 'wb', nm: x.nm, url: productUrl(x.nm), sellerId: x.supplierId, mineFile: b.o.mineUrl ? '' : b.o.label });
-        await repo.addSuspect(s);
-        suspects[key] = s;
-        stats.found++; found++;
-        log(`★ Копия на ВБ: артикул ${x.nm} (место ${x.rank}), ${pct} %${b.k > 1 ? ` по ${b.k}-му фото` : ''}, продавец «${x.supplier}» (${x.supplierId}), «${x.title.slice(0, 60)}» — моё: ${b.o.label}`);
+        if (i % 5 === 0) await progress(`Поиск по фото ВБ: ${job.label} — фото внутри карточек ${i + 1} из ${later.length}`);
+        let n = 0;
+        for (let p = 2; p <= last && b.c < copy; p++) {
+          try {
+            const u = otherPhoto(cover, p);
+            const m = best(await embedUrl(u));
+            n++;
+            if (m.c > b.c || !b.o) b = { ...m, url: u, k: p };
+          } catch (e) { if (e instanceof BlockedError) throw e; }
+        }
+        stats.inner += n; inner++;
+        if (b.c >= copy && b.o) await addFound(x, key, b, cover);
+        else await remember(key, cover, it.b.c, Math.max(1, n));
       }
       await flushSeen();
-      log(`  итог по фото: новых копий ${found}; уже в списке ${already}; своих ${mineN}; сверено нейросетью ${items.length - mineN - already - skipped}${near ? `, из них ${near} сверены и по другим фото карточки` : ''}`);
+      log(`  итог по фото: новых копий ${found}; уже в списке ${already}; своих ${mineN}; сверено нейросетью ${items.length - mineN - already - skipped}${inner ? `, у ${inner} сверены и фото внутри карточки` : ''}`);
     }
-    notes.push(`Wildberries: поисков по фото ${stats.photos}, сверено товаров ${stats.detailed}${stats.cached ? ` (+${stats.cached} проверены раньше)` : ''}, новых копий ${stats.found}`);
+    notes.push(`Wildberries: поисков по фото ${stats.photos}, сверено товаров ${stats.detailed}${stats.cached ? ` (+${stats.cached} проверены раньше)` : ''}, фото внутри карточек ${stats.inner}, новых копий ${stats.found}${stats.innerFound ? ` (из них ${stats.innerFound} — не по обложке)` : ''}`);
   } catch (e) {
     error = e.message;
     log(`ОШИБКА: ${e.message}`);
