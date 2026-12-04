@@ -180,7 +180,9 @@ function render() {
   for (const c of document.querySelectorAll('#sum .card')) c.classList.toggle('active', c.dataset.go === view);
   $('#sku-txt').dataset.view = csvView;
   $('#sku-txt').textContent = mp === 'wb' ? 'Артикулы копий (TXT)' : 'SKU копий (TXT)';
-  $('#sku-txt').title = `${mp === 'wb' ? 'Артикулы ВБ' : 'SKU Ozon'} через пробел, не больше 1000 символов в файле`;
+  $('#sku-txt').title = mp === 'wb'
+    ? 'Один TXT-файл на каждого продавца копий: его артикулы ВБ через пробел (больше 1000 символов — делится на части _1, _2)'
+    : 'SKU Ozon через пробел, не больше 1000 символов в файле';
   showFinds();
   // Тексты, которые зависят от вкладки.
   $('#add-sku-label').textContent = mp === 'wb' ? 'Артикул копии на Wildberries' : 'SKU копии';
@@ -790,13 +792,13 @@ document.addEventListener('click', (e) => {
 });
 
 // SKU копий в TXT: сервер раскладывает SKU по файлам (не больше 1000 символов в файле,
-// SKU не разрывается), страница скачивает файлы по очереди.
+// SKU не разрывается; ВБ — отдельный файл на каждого продавца), страница скачивает файлы по очереди.
 $('#sku-txt').addEventListener('click', async (e) => {
   e.preventDefault();
   const view = e.currentTarget.dataset.view || 'all';
   try {
     const q = `view=${encodeURIComponent(view)}&mp=${mp}`;
-    const { files, removed = [], ownCheck } = await api(`ozon/export-sku?${q}`);
+    const { files, removed = [], ownCheck, sellers } = await api(`ozon/export-sku?${q}`);
     // Последняя проверка (03.12.2026): свои SKU в файл не попадают. Говорим, сколько убрано и откуда взят список своих.
     const name = mp === 'wb' ? 'Wildberries' : 'Ozon';
     const own = (removed.length ? `Убраны ваши ${mp === 'wb' ? 'артикулы' : 'SKU'} (${removed.length}): ${removed.map((r) => r.code).join(' ')}. ` : '')
@@ -812,6 +814,8 @@ $('#sku-txt').addEventListener('click', async (e) => {
       if (i < files.length - 1) await new Promise((r) => setTimeout(r, 400));
     }
     const n = files.reduce((t, f) => t + f.count, 0);
-    toast(`${own}Скачано файлов: ${files.length} (${mp === 'wb' ? 'артикулов' : 'SKU'}: ${n})`, ms);
+    toast(mp === 'wb'
+      ? `${own}Продавцов с копиями: ${sellers}, скачано файлов: ${files.length} (артикулов: ${n})`
+      : `${own}Скачано файлов: ${files.length} (SKU: ${n})`, ms);
   } catch (err) { toast(err.message); }
 });
