@@ -460,8 +460,13 @@ async function loadClaims() {
       ${r.status === 'filed' ? btn('closed', r.key, 'Закрыть') : ''}
       ${r.status === 'closed' ? btn('reopen', r.key, 'Открыть снова') : ''}</td></tr>`).join('')}</tbody></table>` : '';
   $('#cl-nopc').hidden = PC;
-  $('#cl-prepare').hidden = !PC; $('#cl-open').hidden = !PC;
+  $('#cl-prepare').hidden = !PC;
 }
+// «Открыть папку жалоб» — и на сайте: ссылка antivor://claims открывает папку через приложение на компьютере.
+$('#cl-open').addEventListener('click', () => {
+  if (!PC) { location.href = 'antivor://claims'; toast('Открываю папку жалоб через приложение «Антивор» на компьютере (Chrome может спросить разрешение).', 6000); return; }
+  api('pc/wb/claims/open', { method: 'POST', body: '{}' }).then((r) => toast(`Открыл папку: ${r.dir || 'жалобы ВБ'}. Внутри — «Документы на права» и «Полномочия».`, 6000)).catch((err) => toast(err.message));
+});
 $('#cl-profile').addEventListener('input', (e) => { e.currentTarget.dataset.dirty = '1'; });
 $('#cl-profile').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -523,7 +528,6 @@ if (PC) {
     if (claims?.gaps.length && !confirm(`Не заполнено: ${claims.gaps.join(', ')}. В претензии на этих местах будут пустые линии (можно дописать ручкой). Продолжить?`)) return;
     try { await api('pc/wb/claims/prepare', { method: 'POST', body: '{}' }); toast('Готовлю документы — папка откроется сама.'); claimsWatch(); } catch (err) { toast(err.message); }
   });
-  $('#cl-open').addEventListener('click', () => api('pc/wb/claims/open', { method: 'POST', body: '{}' }).catch((err) => toast(err.message)));
   $('#cl-ready-list').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-only]'); if (!b) return;
     if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }

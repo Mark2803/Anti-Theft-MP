@@ -15,7 +15,7 @@ import { setSchedule, removeSchedule, scheduleInfo, POWERSHELL } from './schedul
 import { scanRunning } from '../src/ozon/files.js';
 import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
-import { prepareClaims, ClaimFiller, claimsRoot, openFolder, claimsZip, recheckKnown } from './wb-claims.js';
+import { prepareClaims, ClaimFiller, claimsRoot, openFolder, openClaimsFolder, claimsZip, recheckKnown } from './wb-claims.js';
 
 const PORT = 3421;
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,6 +28,8 @@ const KEY = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').trim() : (() => 
 const URL_UI = `http://127.0.0.1:${PORT}/?k=${KEY}`;
 // Запуск по ссылке со страницы «Антивора» на сайте: antivor://run — сразу запустить робота, antivor://open — открыть окно.
 const WANT_RUN = /antivor:\/*run/i.test(process.argv.slice(2).join(' '));
+// antivor://claims — открыть папку жалоб ВБ (кнопка «Открыть папку жалоб» на странице сайта, 04.12.2026).
+const WANT_CLAIMS = /antivor:\/*claims/i.test(process.argv.slice(2).join(' '));
 
 // Страница «Антивора» открывается отдельным окном-приложением Chrome/Edge со своим пустым
 // профилем (без адресной строки, без личного профиля Марка). Если браузер не найден — обычным браузером.
@@ -326,10 +328,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/pc/wb/claims/open' && req.method === 'POST') {
       let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
-      const dir = String(b.dir || '') || claimsRoot(cfg);
+      const dir = String(b.dir || '');
+      if (!dir) return send(res, 200, { ok: openClaimsFolder(cfg), dir: claimsRoot(cfg) });
       // Только папки внутри папки жалоб.
       if (!path.resolve(dir).startsWith(path.resolve(claimsRoot(cfg)))) return send(res, 400, { error: 'Не та папка' });
-      mkdirSync(claimsRoot(cfg), { recursive: true });
       return send(res, 200, { ok: openFolder(dir) });
     }
     // «Проверка глазами».
@@ -364,8 +366,13 @@ server.on('error', (e) => {
     // Приложение уже работает: попросим его запустить робота (если просили) и покажем окно.
     const ask = WANT_RUN
       ? fetch(`http://127.0.0.1:${PORT}/api/pc/run`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
-      : Promise.resolve();
-    ask.finally(() => { openBrowser(URL_UI); console.log('«Антивор» уже открыт — показываю окно.'); setTimeout(() => process.exit(0), 1500); });
+      : WANT_CLAIMS
+        ? fetch(`http://127.0.0.1:${PORT}/api/pc/wb/claims/open`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
+        : Promise.resolve();
+    ask.finally(() => {
+      if (!WANT_CLAIMS) { openBrowser(URL_UI); console.log('«Антивор» уже открыт — показываю окно.'); }
+      setTimeout(() => process.exit(0), 1500);
+    });
     return;
   }
   console.error(e); process.exit(1);
@@ -375,5 +382,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('Это окно можно свернуть. Если его закрыть, расписание и начатый прогон продолжат работать,');
   console.log('а страницу можно снова открыть ярлыком «Антивор».');
   if (WANT_RUN && startScan()) console.log('Робот запущен по ссылке со страницы «Антивора».');
+  if (WANT_CLAIMS) openClaimsFolder(loadConfig());
   openBrowser(URL_UI);
 });

@@ -117,6 +117,14 @@ export function signedScan(dir) {
   return filesIn(dir).find((f) => /подпис/i.test(path.basename(f)) && !/для-подписи/i.test(path.basename(f))) || '';
 }
 
+// Открыть папку жалоб (04.12.2026, Марк: «не вижу кнопку»): сначала создать её и папки «Документы на права» и «Полномочия».
+export function openClaimsFolder(cfg = {}) {
+  const root = claimsRoot(cfg);
+  mkdirSync(root, { recursive: true });
+  ensureShared(root);
+  return openFolder(root);
+}
+
 // Открыть папку в Проводнике.
 export function openFolder(dir) {
   if (!dir || !existsSync(dir)) return false;
