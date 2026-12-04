@@ -433,7 +433,8 @@ async function loadClaims() {
     : 'Новых копий для жалоб нет: отметьте находки «Копия» на «Проверке глазами».';
   if (claims.noSeller?.length) $('#cl-ready').textContent += ` Без продавца (не войдут): ${claims.noSeller.length}.`;
   $('#cl-prepare').disabled = !claims.ready.length;
-  $('#cl-ready-list').innerHTML = PC && claims.ready.length ? `<div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="ghost small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div>` : '';
+  // Проба на одном продавце (04.12.2026, Марк не нашёл кнопку): список продавцов виден и на сайте, и в окне приложения.
+  $('#cl-ready-list').innerHTML = claims.ready.length ? `<p class="hint"><b>Проба на одном продавце:</b> нажмите «Только этого (проба)» у продавца — документы подготовятся только на него.${PC ? '' : ' Готовит их приложение на компьютере: кнопка откроет окно «Антивор», там нажмите её ещё раз.'}</p><div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="${PC ? 'blue' : 'ghost'} small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div>` : '';
   const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
   $('#cl-zip').hidden = !PC || !claims.rows.some((r) => r.status === 'prepared' || r.status === 'filled');
   if (PC) $('#cl-zip').href = pcUrl('wb/claims/zip');
@@ -526,6 +527,13 @@ if (PC) {
   });
 }
 // «Открыть папку жалоб» — и на сайте: ссылка antivor://claims открывает папку через приложение на компьютере.
+if (!PC) {
+  $('#cl-ready-list').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-only]')) return;
+    location.href = 'antivor://open';
+    toast('Открываю окно «Антивор» на компьютере. Там: вкладка «Wildberries» → «Жалобы на продавцов ВБ» → «Только этого (проба)» у этого продавца.', 8000);
+  });
+}
 $('#cl-open').addEventListener('click', () => {
   if (!PC) { location.href = 'antivor://claims'; toast('Открываю папку жалоб через приложение «Антивор» на компьютере (Chrome может спросить разрешение).', 6000); return; }
   api('pc/wb/claims/open', { method: 'POST', body: '{}' }).then((r) => toast(`Открыл папку: ${r.dir || 'жалобы ВБ'}. Внутри — «Документы на права» и «Полномочия».`, 6000)).catch((err) => toast(err.message));
