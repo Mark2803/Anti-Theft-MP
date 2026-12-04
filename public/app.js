@@ -78,7 +78,11 @@ async function login() {
     try { await api('session', { method: 'POST', body: JSON.stringify({ token: m[1] }) }); } catch (e) { $('#gate-msg').textContent = e.message; $('#gate').hidden = false; return false; }
   }
   try { await load(); return true; } catch (e) {
-    if (e.status === 401) { $('#gate').hidden = false; return false; }
+    if (e.status === 401) {
+      // В окне приложения на компьютере «войти из Менеджмента» не поможет: нет ключа робота (04.12.2026, после удаления config.json).
+      if (PC) $('#gate-msg').textContent = `${e.message} Нет ключа робота в настройках приложения. Выполните ещё раз команду установки приложения (PowerShell) и вставьте ключ AGENT_TOKEN с сервера, когда она спросит.`;
+      $('#gate').hidden = false; return false;
+    }
     throw e;
   }
 }

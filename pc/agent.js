@@ -246,7 +246,7 @@ const server = http.createServer(async (req, res) => {
 
     // Данные «Антивора» — с сервера.
     if (p.startsWith('/api/ozon/') || p.startsWith('/api/wb/')) {
-      if (!cfg.token) return send(res, 401, { error: { code: 'NO_TOKEN', message: 'Не задан ключ робота — переустановите приложение.' } });
+      if (!cfg.token) return send(res, 401, { error: { code: 'NO_TOKEN', message: 'Не задан ключ робота.' } });
       return proxy(req, res, url, cfg);
     }
 
