@@ -121,7 +121,7 @@ async function readSource(f, dec, net) {
 }
 
 // Обновить указатель. state — { phase, done, total, text, stop } для показа на странице.
-export async function indexSources({ dir, dec, net, state = {}, log = () => {} }) {
+export async function indexSources({ dir, dec, net, state = {}, log = () => {}, until = 0 }) {
   const old = readJson(SOURCE_FILES.index, {});
   const idx = old.v === INDEX_V && old.dir === dir ? old : { v: INDEX_V, dir, files: {} };
   const { files, skipped } = walkSources(dir);
@@ -132,8 +132,10 @@ export async function indexSources({ dir, dec, net, state = {}, log = () => {} }
   Object.assign(state, { phase: 'папка исходников', done: 0, total: fresh.length });
   log(`Исходники: файлов ${files.length}, новых или изменённых ${fresh.length}${removed ? `, убрано ${removed}` : ''}`);
   let errors = 0;
+  let cut = false;
   for (const f of fresh) {
     if (state.stop) break;
+    if (until && Date.now() > until) { cut = true; break; }
     state.text = `Читаю исходники: ${state.done + 1} из ${fresh.length} — ${f.rel}`;
     let rec;
     try { rec = await readSource(f, dec, net); } catch (e) {
@@ -148,7 +150,7 @@ export async function indexSources({ dir, dec, net, state = {}, log = () => {} }
   idx.at = new Date().toISOString();
   idx.skipped = skipped;
   writeJson(SOURCE_FILES.index, idx);
-  return { idx, total: files.length, fresh: fresh.length, errors, skipped };
+  return { idx, total: files.length, fresh: fresh.length, read: state.done, cut, errors, skipped };
 }
 
 // Записи указателя для подбора.
@@ -188,18 +190,26 @@ export async function matchSources({ call, dec, net, idx, state = {}, log = () =
 }
 
 // Полный шаг: указатель + подбор. Ответ — { ok, text }.
-export async function runSources({ call, chromePath, profile, state = {}, log = () => {}, only = '', net: netIn = null }) {
+// quick — при подготовке документов (04.12.2026, Марк ждал документы, а робот читал всю папку): если папку ещё ни разу
+// не читали — не ждём, документы готовятся без исходников; иначе досматриваем новое не дольше 2 минут.
+export async function runSources({ call, chromePath, profile, state = {}, log = () => {}, only = '', net: netIn = null, quick = false }) {
   const dir = profile?.sourcesDir || SOURCES_DEFAULT_DIR;
   if (!existsSync(dir)) return { ok: false, text: `Папка исходников не найдена: ${dir}. Запущен ли Google Диск? Путь можно поменять в «Данных для претензии».` };
+  if (quick) {
+    const old = readJson(SOURCE_FILES.index, {});
+    if (old.dir !== dir || !Object.keys(old.files || {}).length) {
+      return { ok: false, text: 'Исходники не подобраны: папку исходников ещё не читали. Нажмите «Подобрать исходники заново» в блоке «Исходники к копиям» (первый раз — долго), потом подготовьте документы ещё раз.' };
+    }
+  }
   const net = netIn || await getNet(log);
   const dec = await decoder(chromePath);
   try {
-    const r = await indexSources({ dir, dec, net, state, log });
+    const r = await indexSources({ dir, dec, net, state, log, until: quick ? Date.now() + 120_000 : 0 });
     if (state.stop) return { ok: false, text: 'Остановлено. Прочитанное сохранено — продолжу с этого места.' };
     const m = await matchSources({ call, dec, net, idx: r.idx, state, log, only });
     const skippedText = Object.entries(r.skipped).map(([k, n]) => `${k} — ${n}`).join(', ');
     const text = [
-      `Исходники: в папке ${r.total} картинок (новых прочитано ${r.fresh}${r.errors ? `, не прочитались ${r.errors}` : ''}).`,
+      `Исходники: в папке ${r.total} картинок (новых прочитано ${r.read}${r.cut ? ` из ${r.fresh} — остальное позже, «Подобрать исходники заново»` : ''}${r.errors ? `, не прочитались ${r.errors}` : ''}).`,
       m.text ? `Подбор: ${m.text}.` : `Подбор: копий ${m.count}, с похожим исходником (от 60 %) — ${m.good}${m.failed ? `, фото копии не скачалось — ${m.failed}` : ''}.`,
       skippedText ? `Не читаются (нужен экспорт в JPG/PNG): ${skippedText}.` : '',
     ].filter(Boolean).join('\n');

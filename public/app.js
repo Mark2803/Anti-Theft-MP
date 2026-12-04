@@ -467,6 +467,14 @@ async function loadClaims() {
   $('#cl-nopc').hidden = PC;
   $('#cl-prepare').hidden = !PC;
   $('#cl-src-run').hidden = !PC; $('#cl-src-errors').hidden = !PC;
+  // Окно открыли, пока документы готовятся (или уже готовы) — показать, что делает робот и чем кончилось.
+  if (PC && !clTimer) {
+    api('pc/wb/claims/status').then((s) => {
+      if (s.busy || s.sources?.busy || s.fill?.running || s.recheck?.running) claimsWatch();
+      else if (s.text) { const m = $('#cl-msg'); m.hidden = false; m.style.whiteSpace = 'pre-line'; m.textContent = s.text; }
+    }).catch(() => {});
+  }
+  if (PC && !claims.rows.length) $('#cl-rows').innerHTML = '<p class="hint">Здесь появятся продавцы с кнопками «Претензия», «Доказательства», «Архив», «Заполнить форму ВБ» — после «Подготовить документы» или «Только этого (проба)».</p>';
   if ($('#cl-src-box').open) await loadSources();
   else $('#cl-src-sub').textContent = claims.ready.length ? 'откройте, чтобы проверить подбор' : '';
 }

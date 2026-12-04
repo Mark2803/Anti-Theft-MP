@@ -78,7 +78,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
   const srcNote = [];
   if (batch.groups.length && batch.profile?.sourcesDir !== '-') {
     try {
-      const r = await runSources({ call, chromePath, profile: batch.profile, state: sources, log, only });
+      const r = await runSources({ call, chromePath, profile: batch.profile, state: sources, log, only, quick: true });
       srcNote.push(r.text);
       batch = await call('/api/ozon/wb-claims/batch');
     } catch (e) { srcNote.push(`Исходники не подобраны: ${e.message}`); } finally { sources.phase = ''; }
