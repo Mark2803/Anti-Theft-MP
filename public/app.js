@@ -181,7 +181,7 @@ function render() {
   $('#sku-txt').dataset.view = csvView;
   $('#sku-txt').textContent = mp === 'wb' ? 'Артикулы копий (TXT)' : 'SKU копий (TXT)';
   $('#sku-txt').title = mp === 'wb'
-    ? 'Один TXT-файл на каждого продавца копий: его артикулы ВБ через пробел (больше 1000 символов — делится на части _1, _2)'
+    ? 'Один TXT-файл: продавец за продавцом — название магазина, номер продавца, ниже его артикулы-копии'
     : 'SKU Ozon через пробел, не больше 1000 символов в файле';
   showFinds();
   // Тексты, которые зависят от вкладки.
@@ -792,7 +792,7 @@ document.addEventListener('click', (e) => {
 });
 
 // SKU копий в TXT: сервер раскладывает SKU по файлам (не больше 1000 символов в файле,
-// SKU не разрывается; ВБ — отдельный файл на каждого продавца), страница скачивает файлы по очереди.
+// SKU не разрывается; ВБ — один файл, разбитый по продавцам), страница скачивает файлы по очереди.
 $('#sku-txt').addEventListener('click', async (e) => {
   e.preventDefault();
   const view = e.currentTarget.dataset.view || 'all';
@@ -815,7 +815,7 @@ $('#sku-txt').addEventListener('click', async (e) => {
     }
     const n = files.reduce((t, f) => t + f.count, 0);
     toast(mp === 'wb'
-      ? `${own}Продавцов с копиями: ${sellers}, скачано файлов: ${files.length} (артикулов: ${n})`
+      ? `${own}Скачан один файл: продавцов с копиями ${sellers}, артикулов ${n}`
       : `${own}Скачано файлов: ${files.length} (SKU: ${n})`, ms);
   } catch (err) { toast(err.message); }
 });

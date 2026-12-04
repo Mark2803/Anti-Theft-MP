@@ -97,8 +97,8 @@ test('wbNms: артикулы находок ВБ без приставки wb, 
   assert.equal(skuTxtName('all', '2026-12-02', 1), 'antivor-ozon-sku-all-2026-12-02-1.txt');
 });
 
-test('ВБ по продавцам: один файл на продавца, в нём все его артикулы-копии', async () => {
-  const { wbBySeller, wbSellerFiles } = await import('../src/common/sku-txt.js');
+test('ВБ: один файл — продавец за продавцом (магазин, номер, его артикулы), между ними пустые строки', async () => {
+  const { wbBySeller, wbSellerText } = await import('../src/common/sku-txt.js');
   const list = [
     { sku: 'wb111111', mp: 'wb', nm: 111111, seller: 'Чайный дом', sellerId: 501 },
     { sku: 'wb222222', mp: 'wb', nm: 222222, seller: 'Лавка', sellerId: 777 },
@@ -112,25 +112,12 @@ test('ВБ по продавцам: один файл на продавца, в 
     { id: '777', name: 'Лавка', nms: ['222222'] },
     { id: '', name: 'продавец не указан', nms: ['444444'] },
   ]);
-  const files = wbSellerFiles(list, 'all', '2026-12-04');
-  assert.deepEqual(files.map((f) => [f.name, f.text]), [
-    ['antivor-wb-all-2026-12-04-Чайный_дом-501.txt', '111111 333333'],
-    ['antivor-wb-all-2026-12-04-Лавка-777.txt', '222222'],
-    ['antivor-wb-all-2026-12-04-продавец_не_указан.txt', '444444'],
-  ]);
-});
-
-test('ВБ по продавцам: длинный список одного продавца делится на части _1, _2, остальные — целиком', async () => {
-  const { wbSellerFiles } = await import('../src/common/sku-txt.js');
-  const big = Array.from({ length: 120 }, (_, i) => ({ mp: 'wb', nm: 100000000 + i, seller: 'Вор/Ко', sellerId: 9 }));
-  const files = wbSellerFiles([...big, { mp: 'wb', nm: 555555, seller: 'Другой', sellerId: 10 }], 'complain', '2026-12-04');
-  assert.deepEqual(files.map((f) => f.name), [
-    'antivor-wb-complain-2026-12-04-Вор_Ко-9_1.txt',
-    'antivor-wb-complain-2026-12-04-Вор_Ко-9_2.txt',
-    'antivor-wb-complain-2026-12-04-Другой-10.txt',
-  ]);
-  for (const f of files) assert.ok(f.text.length <= SKU_TXT_LIMIT);
-  assert.equal(files[0].count + files[1].count, 120);
+  assert.equal(wbSellerText(list), [
+    'Магазин: Чайный дом', 'Номер продавца: 501', '111111 333333', '', '',
+    'Магазин: Лавка', 'Номер продавца: 777', '222222', '', '',
+    'Магазин: продавец не указан', 'Номер продавца: не указан', '444444',
+  ].join('\r\n'));
+  assert.equal(wbSellerText([{ sku: '987654321' }]), '');
 });
 
 test('ВБ по продавцам: без номера продавца — по номеру из ссылки, иначе по названию', async () => {

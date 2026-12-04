@@ -16,7 +16,7 @@ import { decisionStats, learnModel, modelSummary } from './src/common/learn.js';
 import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspect, sellersSummary } from './src/common/lifecycle.js';
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
-import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbSellerFiles } from './src/common/sku-txt.js';
+import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
@@ -459,17 +459,19 @@ const server = http.createServer(async (req, res) => {
         const { kept: list, removed } = excludeOwn(all, mp, mergeOwn(own.list, localOwn(settings, await readJson(FILES.originals, {}))));
         if (removed.length) console.warn(`TXT ${mp}: убраны свои SKU (${removed.length}): ${removed.map((r) => r.code).join(' ')}`);
         const day = mskDate();
-        // Ozon — SKU подряд по файлам; ВБ (04.12.2026) — один файл на продавца, в нём его артикулы-копии
-        // (длинный список одного продавца делится на части _1, _2…).
+        // Ozon — SKU подряд по файлам (не больше 1000 символов); ВБ (04.12.2026) — один файл: продавец за продавцом
+        // (название магазина, номер, его артикулы-копии), между продавцами пустые строки.
+        const groups = mp === 'wb' ? wbBySeller(list) : [];
+        const wbText = mp === 'wb' ? wbSellerText(list) : '';
         const files = mp === 'wb'
-          ? wbSellerFiles(list, st, day)
+          ? (wbText ? [{ name: skuTxtName(st, day, 1, mp).replace(/-1\.txt$/, '.txt'), text: wbText, count: groups.reduce((t, g) => t + g.nms.length, 0) }] : [])
           : packSkus(ozonSkus(list)).map((text, i) => ({ name: skuTxtName(st, day, i + 1, mp), text, count: text.split(' ').length }));
         const part = url.searchParams.get('part');
         if (part === null) {
           return send(res, 200, {
             limit: SKU_TXT_LIMIT,
-            files: files.map((f) => ({ name: f.name, chars: f.text.length, count: f.count, ...(mp === 'wb' ? { seller: f.seller, sellerId: f.sellerId } : {}) })),
-            sellers: mp === 'wb' ? new Set(files.map((f) => `${f.sellerId}|${f.seller}`)).size : undefined,
+            files: files.map((f) => ({ name: f.name, chars: f.text.length, count: f.count })),
+            sellers: mp === 'wb' ? groups.length : undefined,
             removed,
             // Проверка по API этого маркетплейса: ключа нет / ошибка (взят прошлый список) / всё хорошо.
             ownCheck: {
@@ -481,7 +483,6 @@ const server = http.createServer(async (req, res) => {
         }
         const n = Number(part);
         if (!Number.isInteger(n) || n < 1 || n > files.length) return fail(res, 404, 'NOT_FOUND', 'Нет такого файла');
-        // Имя файла ВБ содержит название продавца (русские буквы) — в заголовке оно передаётся через filename*.
         const f = files[n - 1];
         const ascii = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
         return send(res, 200, f.text, 'text/plain; charset=utf-8', { 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name)}` });

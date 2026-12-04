@@ -81,22 +81,11 @@ export function wbBySeller(list) {
     .sort((a, b) => b.nms.length - a.nms.length || a.name.localeCompare(b.name, 'ru'));
 }
 
-// Название продавца для имени файла: без знаков, запрещённых в Windows, пробелы → «_», не длиннее 40 символов.
-export function safeFilePart(s) {
-  return String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().replace(/\s+/g, '_').replace(/\.+$/, '').slice(0, 40) || 'продавец';
-}
-
-// Файлы ВБ по продавцам: один продавец — один файл; если его артикулы длиннее предела (1000 символов),
-// только его список делится на части _1, _2… (артикул не разрывается). Возвращает [{ name, text, seller, sellerId, count }].
-export function wbSellerFiles(list, view, date, limit = SKU_TXT_LIMIT) {
-  const out = [];
-  for (const g of wbBySeller(list)) {
-    const parts = packSkus(g.nms, limit);
-    const base = `antivor-wb-${view}-${date}-${safeFilePart(g.name)}${g.id ? `-${safeFilePart(g.id)}` : ''}`;
-    parts.forEach((text, i) => out.push({
-      name: `${base}${parts.length > 1 ? `_${i + 1}` : ''}.txt`,
-      text, seller: g.name, sellerId: g.id, count: text.split(' ').length,
-    }));
-  }
-  return out;
+// Один TXT для ВБ (04.12.2026, Марк: «куча файлов по одному артикулу — неудобно»): все продавцы в одном файле.
+// Блок продавца — название магазина, его номер, ниже его артикулы-копии через пробел; между продавцами — пустые строки.
+// Предел 1000 символов здесь не действует. Пусто, если копий нет.
+export function wbSellerText(list) {
+  return wbBySeller(list)
+    .map((g) => [`Магазин: ${g.name}`, `Номер продавца: ${g.id || 'не указан'}`, g.nms.join(' ')].join('\r\n'))
+    .join('\r\n\r\n\r\n');
 }
