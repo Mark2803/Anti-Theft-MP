@@ -265,6 +265,8 @@ export class Review {
     s.running = false; s.paused = false;
     s.finishedAt = new Date().toISOString();
     this.page?.evaluate(() => document.getElementById('antivor-ov')?.remove()).catch(() => {});
+    // После проверки (04.12.2026): приложение само готовит документы для жалоб на продавцов ВБ.
+    try { this.onFinish?.(s); } catch { /* не мешаем проверке */ }
   }
 
   stop(reason = '') {

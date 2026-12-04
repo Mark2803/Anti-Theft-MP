@@ -1,0 +1,363 @@
+// Жалобы правообладателя на Wildberries («Цифровой арбитраж»), 04.12.2026 — просьба Марка
+// «на каждого продавца отдельная жалоба, это нужно автоматизировать».
+//
+// Как устроено на ВБ (справка WB Partners «Цифровой арбитраж», проверено 04.12.2026):
+//  • одно обращение — один продавец (продавца ВБ определяет по артикулам); несколько артикулов одного продавца — в одно;
+//  • к обращению прикладывается претензия, адресованная ПРОДАВЦУ (не ВБ), подписанная уполномоченным лицом,
+//    с печатью или пометкой, что печати нет; электронную подпись ВБ «пока не может распознать» — только графическая
+//    (печатаем, подписываем ручкой, сканируем);
+//  • у продавца 10 календарных дней на ответ; не ответил — «Просрочено», можно жаловаться дальше;
+//    ответ не устроил — «Ответ некорректен», обращение уходит юристам ВБ (до 30 дней).
+//
+// Здесь — чистые функции (без файлов и сети, покрыты тестами): кого включить, текст претензии и
+// приложения с доказательствами (HTML → PDF делает приложение на компьютере), журнал сроков.
+// Подпись робот НЕ ставит (ни картинку, ни факсимиле) и кнопку «Отправить» на ВБ НЕ нажимает.
+
+// Срок ответа продавца, календарных дней.
+export const CLAIM_DAYS = 10;
+
+// Данные правообладателя для претензии — заполняет Марк на вкладке «Wildberries» (блок «Жалобы на продавцов ВБ»).
+export const DEFAULT_PROFILE = {
+  holder: '',      // ФИО или наименование правообладателя (заявителя), например «ИП Иванов Иван Иванович»
+  inn: '',
+  ogrn: '',        // ОГРН / ОГРНИП
+  address: '',
+  phone: '',
+  email: '',       // обязателен в форме ВБ
+  signer: '',      // кто подписывает: ФИО
+  position: '',    // должность (для ИП — «Индивидуальный предприниматель»)
+  noSeal: true,    // печати нет — в претензии будет «Печать отсутствует» (ВБ просит печать или сведения о её отсутствии)
+  object: 'фотографии и инфографику карточек товаров',
+  rightDoc: '',    // реквизиты документа о праве: договор с фотографом/дизайнером, акт, свидетельство…
+  violation: 'размещении в карточках товаров продавца фотографий и инфографики, исключительное право на которые принадлежит правообладателю, без его согласия',
+  demand: 'в течение 10 календарных дней удалить из карточек товаров с указанными артикулами фотографии и инфографику правообладателя и прекратить их использование',
+  attachments: 'Документ, подтверждающий исключительное право правообладателя\nФиксация нарушения: фото из карточек продавца рядом с оригиналами, ссылки на карточки\nВыписка из ЕГРИП / ЕГРЮЛ',
+};
+
+const LIMITS = { holder: 200, inn: 12, ogrn: 15, address: 300, phone: 30, email: 120, signer: 120, position: 120, object: 300, rightDoc: 600, violation: 800, demand: 800, attachments: 1500 };
+
+export function normalizeProfile(input = {}) {
+  const d = DEFAULT_PROFILE;
+  if (!input || typeof input !== 'object') input = {};
+  const out = {};
+  for (const [k, max] of Object.entries(LIMITS)) out[k] = String(input[k] ?? d[k]).replace(/\r/g, '').trim().slice(0, max);
+  out.inn = out.inn.replace(/\D/g, '');
+  out.ogrn = out.ogrn.replace(/\D/g, '');
+  out.noSeal = input.noSeal === undefined ? d.noSeal : Boolean(input.noSeal);
+  // Пустые «шаблонные» поля возвращаем к тексту по умолчанию.
+  for (const k of ['object', 'violation', 'demand', 'attachments']) if (!out[k]) out[k] = d[k];
+  return out;
+}
+
+// Чего не хватает, чтобы претензия была полной (пустые места в PDF останутся линиями — можно дописать ручкой).
+export function profileGaps(p) {
+  const names = { holder: 'правообладатель', address: 'адрес', email: 'e-mail', signer: 'кто подписывает', rightDoc: 'документ о праве' };
+  return Object.entries(names).filter(([k]) => !String(p[k] || '').trim()).map(([, v]) => v);
+}
+
+// Ключ продавца в журнале: номер продавца ВБ, без него — название.
+export function claimKey(id, name) {
+  const i = String(id ?? '').trim();
+  return i ? i : `name:${String(name || '').trim().toLowerCase()}`;
+}
+
+const isWb = (s) => s?.mp === 'wb' || /^wb/.test(String(s?.sku ?? ''));
+const nmOf = (s) => String(s?.nm ?? String(s?.sku ?? '').replace(/^wb/, '')).trim();
+
+// Кого включать в жалобы: только находки ВБ, которые Марк подтвердил «Проверкой глазами» (статус «Копия, жалобы нет»),
+// карточка ещё есть, не в архиве. После «Подано» находки получают статус «Жалоба подана» и сюда больше не попадают.
+// skip — множество артикулов, которые убрать (свои). Группы — по продавцу, больше копий — выше.
+export function claimGroups(suspects, skip = new Set()) {
+  const map = new Map();
+  const noSeller = [];
+  for (const s of Object.values(suspects || {})) {
+    if (!isWb(s) || s.status !== 'confirmed' || s.state === 'removed' || s.archived) continue;
+    const nm = nmOf(s);
+    if (!/^\d{5,12}$/.test(nm) || skip.has(nm)) continue;
+    const fromUrl = (String(s.sellerUrl || '').match(/\/seller\/([^/?#]+)/) || [])[1] || '';
+    const id = String(s.sellerId ?? '').trim() || fromUrl;
+    const name = String(s.seller || '').trim();
+    if (!id && !name) { noSeller.push(nm); continue; }
+    const key = claimKey(id, name);
+    let g = map.get(key);
+    if (!g) { g = { key, id, name: name || `продавец ${id}`, items: [] }; map.set(key, g); }
+    if (g.items.some((x) => x.nm === nm)) continue;
+    g.items.push({
+      nm,
+      sku: String(s.sku),
+      url: s.url || `https://www.wildberries.ru/catalog/${nm}/detail.aspx`,
+      title: s.title || '',
+      theirs: s.pair?.theirs || s.image || '',
+      mine: s.pair?.mine || '',
+      mineLabel: s.mineFile || '',
+      originalSku: String(s.originalSku || ''),
+      originalTitle: s.originalTitle || '',
+      photo: Number(s.photoPercent) || 0,
+      foundAt: s.foundAt || '',
+    });
+  }
+  const groups = [...map.values()].sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name, 'ru'));
+  return { groups, noSeller };
+}
+
+// --- Даты ---
+export function addDays(day, n) {
+  const t = Date.parse(`${day}T00:00:00Z`);
+  return new Date(t + n * 86_400_000).toISOString().slice(0, 10);
+}
+const ru = (day) => (day ? String(day).split('-').reverse().join('.') : '');
+const ruLong = (day) => {
+  if (!day) return '«___» __________ 20__ г.';
+  const [y, m, d] = day.split('-').map(Number);
+  const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  return `«${String(d).padStart(2, '0')}» ${months[m - 1]} ${y} г.`;
+};
+
+// Имя папки для Windows: без запрещённых знаков, не длиннее 80.
+export function safeName(v) {
+  return String(v || '').replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 80) || 'продавец';
+}
+export function folderName(i, g) {
+  return safeName(`${String(i + 1).padStart(2, '0')} ${g.name}${g.id ? ` (${g.id})` : ''}`);
+}
+
+// --- Документы ---
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Пустое поле — линия, чтобы дописать от руки.
+const blank = (v, w = 60) => (String(v || '').trim() ? esc(v) : `<span class="line" style="min-width:${w}mm"></span>`);
+
+const CSS = `
+@page { size: A4; margin: 14mm 14mm 14mm 20mm; }
+* { box-sizing: border-box; }
+body { font: 11.5pt/1.35 "Times New Roman", Times, serif; color: #000; margin: 0; }
+.doc { page-break-after: always; }
+.doc:last-child { page-break-after: auto; }
+.to { margin-left: 50%; margin-bottom: 5mm; }
+.to p { margin: 0 0 1mm; text-align: left; }
+h1 { font-size: 14pt; text-align: center; margin: 4mm 0 1mm; letter-spacing: 1px; }
+h2 { font-size: 12pt; text-align: center; font-weight: normal; margin: 0 0 4mm; }
+h3 { font-size: 13pt; margin: 0 0 3mm; }
+p { margin: 0 0 2.2mm; text-align: justify; }
+.indent { text-indent: 10mm; }
+.line { display: inline-block; border-bottom: 1px solid #000; height: 1.1em; vertical-align: bottom; }
+.nms { font-family: Consolas, "Courier New", monospace; font-size: 11pt; word-spacing: 2mm; }
+ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
+.end { page-break-inside: avoid; }
+.sign { margin-top: 9mm; display: grid; grid-template-columns: 1fr 1fr; gap: 6mm 10mm; align-items: end; }
+.sign .cap { font-size: 9pt; text-align: center; border-top: 1px solid #000; padding-top: 1mm; }
+.seal { margin-top: 4mm; }
+.ev { width: 100%; border-collapse: collapse; font-size: 10pt; table-layout: fixed; }
+.ev col.n { width: 7mm; } .ev col.a { width: 52mm; } .ev col.p { width: 42mm; } .ev col.s { width: 18mm; }
+.ev th, .ev td { border: 1px solid #555; padding: 1.5mm; vertical-align: top; text-align: left; }
+.ev tr { page-break-inside: avoid; }
+.ev img { width: 38mm; height: 50mm; object-fit: cover; display: block; background: #eee; }
+.ev .u { word-break: break-all; font-size: 8.5pt; }
+.small { font-size: 9.5pt; color: #333; }
+`;
+
+export function htmlPage(title, body) {
+  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}</style></head><body>${body}</body></html>`;
+}
+
+// Претензия продавцу по шаблону ВБ («Претензия о нарушении исключительного права»).
+// Подпись — пустая линия: подписывает Марк ручкой. Дата — день подготовки (её можно исправить ручкой).
+export function claimBody(g, p, day) {
+  const nms = g.items.map((x) => x.nm);
+  const att = String(p.attachments || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  return `<section class="doc">
+  <div class="to">
+    <p>Продавцу на Wildberries:<br><b>${esc(g.name)}</b>${g.id ? `<br>номер продавца на Wildberries: ${esc(g.id)}` : ''}</p>
+    <p>от ${blank(p.holder, 70)}</p>
+    <p>адрес: ${blank(p.address, 70)}</p>
+    <p>телефон: ${blank(p.phone, 35)}, e-mail: ${blank(p.email, 40)}</p>
+    <p>ИНН: ${blank(p.inn, 30)}${p.ogrn ? `, ОГРН (ОГРНИП): ${esc(p.ogrn)}` : ''}</p>
+  </div>
+  <h1>ПРЕТЕНЗИЯ</h1>
+  <h2>о нарушении исключительного права</h2>
+  <p class="indent">${blank(p.holder, 70)} является обладателем исключительного права на ${esc(p.object)} в соответствии с ${blank(p.rightDoc, 90)}.</p>
+  <p class="indent">Нам стало известно о нарушении вами исключительного права, принадлежащего правообладателю, выразившемся в ${esc(p.violation)}.</p>
+  <p class="indent">Артикулы карточек товаров на Wildberries, содержащих материалы, нарушающие исключительное право (${nms.length} шт.):</p>
+  <p class="nms">${nms.join(' ')}</p>
+  <p class="indent">Правовое обоснование заявленных требований: статьи 1229, 1250, 1252, 1255, 1259, 1270, 1301 Гражданского кодекса Российской Федерации — использование объекта авторского права без согласия правообладателя является незаконным и влечёт ответственность, в том числе выплату компенсации.</p>
+  <p class="indent">На основании вышеизложенного прошу ${esc(p.demand)}.</p>
+  <p>Приложения:</p>
+  <ol>${att.map((a) => `<li>${esc(a)}</li>`).join('')}</ol>
+  <div class="end">
+  <p>${ruLong(day)}</p>
+  <div class="sign">
+    <div><br></div><div><br></div>
+    <div class="cap">подпись</div>
+    <div class="cap">${p.signer ? esc(p.signer) : 'Ф.И.О.'}${p.position ? `, ${esc(p.position)}` : ''}</div>
+  </div>
+  <p class="seal">${p.noSeal ? 'Печать отсутствует.' : 'М.П.'}</p>
+  </div>
+</section>`;
+}
+
+// Приложение «фиксация нарушения»: каждая копия — ссылка, их фото рядом с нашим оригиналом, совпадение.
+export function evidenceBody(g, p, day) {
+  const rows = g.items.map((x, i) => `<tr>
+    <td>${i + 1}</td>
+    <td><b>${esc(x.nm)}</b><br><span class="u">${esc(x.url)}</span>${x.title ? `<br><span class="small">${esc(x.title.slice(0, 140))}</span>` : ''}${x.foundAt ? `<br><span class="small">обнаружено ${esc(ru(x.foundAt))}</span>` : ''}</td>
+    <td>${x.theirs ? `<img src="${esc(x.theirs)}" alt="">` : '—'}<span class="small">в карточке продавца</span></td>
+    <td>${x.mine ? `<img src="${esc(x.mine)}" alt="">` : x.mineLabel ? `<span class="small">${esc(x.mineLabel)}</span>` : '—'}<span class="small">оригинал правообладателя${x.originalSku ? ` (${esc(x.originalSku)})` : ''}</span></td>
+    <td>${x.photo ? `${x.photo} %` : ''}</td>
+  </tr>`).join('');
+  return `<section class="doc">
+  <h3>Приложение к претензии: фиксация нарушения</h3>
+  <p class="small">Продавец: <b>${esc(g.name)}</b>${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
+  Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя. Последняя колонка — сходство изображений (нейросеть SSCD).</p>
+  <table class="ev"><colgroup><col class="n"><col class="a"><col class="p"><col class="p"><col class="s"></colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th><th>Сходство</th></tr></thead><tbody>${rows}</tbody></table>
+</section>`;
+}
+
+// Претензия как файл Word (.doc): Word открывает HTML и даёт его исправить, если нужно поменять формулировки.
+export function wordDoc(title, body) {
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}</style></head><body>${body}</body></html>`;
+}
+
+// Памятка в папке продавца: что куда загружать в форме ВБ.
+export function readmeText(g, p, day) {
+  return [
+    `Жалоба на продавца «${g.name}»${g.id ? ` (номер продавца ${g.id})` : ''}, подготовлено ${ru(day)}.`,
+    `Артикулов: ${g.items.length}.`,
+    '',
+    'Что сделать:',
+    '1. Распечатайте «претензия-для-подписи.pdf» (или общий файл «ВСЕ претензии для печати.pdf» в папке дня).',
+    '2. Подпишите ручкой. Электронную подпись и вставленную картинку подписи ВБ не принимает.',
+    '3. Отсканируйте подписанную претензию и положите сюда файлом «подписанная.pdf» (подойдёт и .jpg / .png со словом «подпис» в имени).',
+    '4. В окне «Антивор» → вкладка «Wildberries» → «Жалобы на продавцов ВБ» → «Заполнить форму ВБ» у этого продавца.',
+    '   Робот заполнит форму и остановится. Проверьте всё, поставьте галочку согласия и нажмите «Отправить» сами.',
+    '5. Если отправляли без робота — нажмите «Подано» в том же списке, чтобы пошёл отсчёт 10 дней.',
+    '',
+    'Форма ВБ: https://seller.wildberries.ru/copyright-owner/new-appeal',
+    '  Жалоба на нарушение: «Авторских прав – текста, фото, дизайна и пр.»',
+    '  Суть жалобы: «Незаконно используются объекты авторского права (фото, инфографика или иное) в карточке товара»',
+    `  E-mail: ${p.email || '(укажите)'}`,
+    '  Артикулы — из файла «артикулы.txt»',
+    '  Документы: подписанная претензия; «доказательства.pdf»; документы на права (папка «Документы на права»); выписка или доверенность (папка «Полномочия»).',
+  ].join('\r\n');
+}
+
+// --- Журнал жалоб (сроки) ---
+// Запись: { key, id, name, nms, folder, preparedAt, filledAt, filedAt, deadline, ticket, closedAt, status, history[] }
+// status: prepared — документы готовы; filled — робот заполнил форму, ждёт «Отправить»; filed — подано, идёт срок;
+//         closed — решено (продавец убрал фото / договорились / юрист ВБ ответил).
+export const CLAIM_STATUS = {
+  prepared: 'Документы готовы',
+  filled: 'Форма заполнена — нажмите «Отправить»',
+  filed: 'Подано',
+  closed: 'Закрыто',
+};
+
+export function markClaim(log, key, action, opt = {}) {
+  const day = opt.day;
+  const cur = log[key] || { key, id: opt.id || '', name: opt.name || '', nms: [], history: [] };
+  const e = { ...cur, history: [...(cur.history || [])] };
+  if (opt.name) e.name = opt.name;
+  if (opt.id) e.id = opt.id;
+  if (Array.isArray(opt.nms) && opt.nms.length) e.nms = [...new Set([...(action === 'prepared' ? [] : e.nms || []), ...opt.nms.map(String)])];
+  if (action === 'prepared') {
+    // Новая подготовка после закрытой/поданной жалобы — новый круг.
+    Object.assign(e, { status: 'prepared', preparedAt: day, folder: opt.folder || '', filledAt: '', filedAt: '', deadline: '', ticket: '', closedAt: '' });
+    e.history.push({ at: day, text: `Документы подготовлены (${e.nms.length} арт.)` });
+  } else if (action === 'filled') {
+    if (e.status !== 'filed' && e.status !== 'closed') e.status = 'filled';
+    e.filledAt = day;
+    e.history.push({ at: day, text: 'Робот заполнил форму ВБ (без отправки)' });
+  } else if (action === 'filed') {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(String(opt.date || '')) ? opt.date : day;
+    Object.assign(e, { status: 'filed', filedAt: d, deadline: addDays(d, CLAIM_DAYS), closedAt: '' });
+    if (opt.ticket !== undefined) e.ticket = String(opt.ticket).slice(0, 80);
+    e.history.push({ at: day, text: `Подано ${ru(d)}${e.ticket ? `, № ${e.ticket}` : ''}; ответ продавца до ${ru(e.deadline)}` });
+  } else if (action === 'closed') {
+    Object.assign(e, { status: 'closed', closedAt: day });
+    e.history.push({ at: day, text: `Закрыто${opt.note ? `: ${String(opt.note).slice(0, 200)}` : ''}` });
+  } else if (action === 'reopen') {
+    Object.assign(e, { status: e.filedAt ? 'filed' : 'prepared', closedAt: '' });
+    e.history.push({ at: day, text: 'Снова открыто' });
+  } else {
+    throw Object.assign(new Error('Неизвестное действие'), { status: 400 });
+  }
+  if (opt.note !== undefined && action !== 'closed') e.note = String(opt.note).slice(0, 300);
+  e.history = e.history.slice(-30);
+  return { ...log, [key]: e };
+}
+
+// Строки для таблицы на странице: сколько дней осталось, просрочено ли. Сначала то, что требует действия.
+export function claimRows(log, today) {
+  const order = { overdue: 0, filled: 1, prepared: 2, filed: 3, closed: 4 };
+  return Object.values(log || {}).map((e) => {
+    let left = null; let phase = e.status;
+    if (e.status === 'filed' && e.deadline) {
+      left = Math.round((Date.parse(e.deadline) - Date.parse(today)) / 86_400_000);
+      if (left < 0) phase = 'overdue';
+    }
+    const hint = phase === 'overdue'
+      ? 'Срок ответа прошёл. Если продавец не ответил или ответ не устроил — в кабинете ВБ («Исходящие») нажмите «Ответ некорректен»: обращение уйдёт юристам ВБ (до 30 дней).'
+      : phase === 'filed' ? `Продавец должен ответить до ${ru(e.deadline)}${left === 0 ? ' (сегодня)' : ` — осталось ${left} дн.`}`
+        : phase === 'filled' ? 'Робот заполнил форму. Проверьте и нажмите «Отправить» в окне ВБ, затем — «Подано».'
+          : phase === 'prepared' ? 'Распечатайте, подпишите, отсканируйте в папку продавца, затем «Заполнить форму ВБ».'
+            : '';
+    return { ...e, phase, left, hint, statusText: phase === 'overdue' ? 'Срок ответа прошёл' : CLAIM_STATUS[e.status] || e.status };
+  }).sort((a, b) => (order[a.phase] ?? 9) - (order[b.phase] ?? 9) || String(a.deadline || a.preparedAt || '').localeCompare(String(b.deadline || b.preparedAt || '')));
+}
+
+// --- Форма ВБ: что выбирать (тексты пунктов — как в форме 04.12.2026) ---
+export const WB_FORM = {
+  url: 'https://seller.wildberries.ru/copyright-owner/new-appeal',
+  type: 'Авторских прав',
+  essence: 'Незаконно используются объекты авторского права',
+  holder: 'Я правообладатель',
+  // Кнопки, которые робот не нажимает никогда (отправку делает Марк сам).
+  forbidden: /отправить|подать обращение|отправка/i,
+};
+
+// Какой файл в какое поле «Документы» формы ВБ (по подписи рядом с полем). null — непонятно, робот не трогает.
+export function docSlot(label) {
+  const t = String(label || '').toLowerCase();
+  if (/доверенн|полномоч|выписк|егрю|егрип/.test(t)) return 'authority';
+  if (/претенз|жалоб|письм/.test(t)) return 'claim';
+  if (/фиксац|нарушени|скриншот|закупк/.test(t)) return 'evidence';
+  if (/прав|свидетельств|договор|лиценз|патент/.test(t)) return 'rights';
+  return null;
+}
+
+// --- Статистика по продавцам и артикулам (04.12.2026, просьба Марка «вести статистику: найдено, жалоба подана,
+// удалено или нет, статус») ---
+// log — журнал жалоб, suspects — все находки. По каждому продавцу журнала — каждый артикул с текущим состоянием.
+export function claimStats(log, suspects) {
+  const stateText = (s) => (!s ? 'нет в списке находок' : s.state === 'removed' ? 'удалена / фото заменили' : 'карточка на месте');
+  return Object.values(log || {}).map((e) => {
+    const skus = (e.nms || []).map((nm) => {
+      const s = suspects?.[`wb${nm}`];
+      return {
+        nm, foundAt: s?.foundAt || '', complaintDate: s?.complaintDate || '', ticket: s?.ticket || '',
+        removed: s?.state === 'removed', removedAt: s?.removedAt || '', lastCheckAt: s?.lastCheckAt || '', stateText: stateText(s),
+      };
+    });
+    return {
+      key: e.key, id: e.id || '', name: e.name, status: e.status, preparedAt: e.preparedAt || '', filedAt: e.filedAt || '',
+      deadline: e.deadline || '', closedAt: e.closedAt || '', total: skus.length, removed: skus.filter((x) => x.removed).length, skus,
+    };
+  });
+}
+
+// Та же статистика таблицей для Excel (CSV с «;», UTF-8 с BOM — как «Скачать список (Excel)»).
+export function statsCsv(stats) {
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Продавец', 'Номер продавца', 'Статус жалобы', 'Документы готовы', 'Подано', 'Ответ до', 'Закрыто', 'Артикул', 'Найдена', 'Состояние карточки', 'Удалена', 'Последняя проверка'].map(q).join(';')];
+  for (const r of stats) for (const x of r.skus) {
+    lines.push([r.name, r.id, CLAIM_STATUS[r.status] || r.status, ru(r.preparedAt), ru(r.filedAt), ru(r.deadline), ru(r.closedAt), x.nm, ru(x.foundAt), x.stateText, ru(x.removedAt), ru(x.lastCheckAt)].map(q).join(';'));
+  }
+  return `﻿${lines.join('\r\n')}\r\n`;
+}
+
+// Кого перепроверять «по известным» (сценарий «перепроверить уже найденное», без нового поиска):
+// находки ВБ с поданной жалобой или подтверждённые, карточка ещё на месте. Сначала давно не проверенные.
+export function recheckTargets(suspects, { onlyComplained = false } = {}) {
+  return Object.values(suspects || {})
+    .filter((s) => isWb(s) && s.state !== 'removed' && !s.archived && (s.status === 'complained' || (!onlyComplained && s.status === 'confirmed')))
+    .sort((a, b) => String(a.lastCheckAt || '').localeCompare(String(b.lastCheckAt || '')))
+    .map((s) => ({ sku: String(s.sku), nm: nmOf(s), url: s.url || `https://www.wildberries.ru/catalog/${nmOf(s)}/detail.aspx` }));
+}

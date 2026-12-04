@@ -15,6 +15,7 @@ import { setSchedule, removeSchedule, scheduleInfo, POWERSHELL } from './schedul
 import { scanRunning } from '../src/ozon/files.js';
 import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
+import { prepareClaims, ClaimFiller, claimsRoot, openFolder, claimsZip, recheckKnown } from './wb-claims.js';
 
 const PORT = 3421;
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,8 +147,34 @@ const review = new Review({
   },
 });
 
-const send = (res, status, body, type = 'application/json; charset=utf-8') => {
-  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' });
+// Жалобы на продавцов ВБ (04.12.2026): подготовка документов и заполнение формы ВБ — в этом процессе.
+const claims = { busy: false, text: '', dir: '' };
+const filler = new ClaimFiller({
+  chromePath: loadConfig().browser,
+  profileDir: path.join(HOME, 'chrome-profile-wb-claims'),
+  call: (p, method, body) => serverCall(loadConfig(), p, method, body),
+  log: (m) => console.log(m),
+});
+const recheck = { running: false, text: '', stop: false };
+function claimsStatus() { return { ...claims, fill: filler.status(), recheck: { ...recheck }, root: claimsRoot(loadConfig()) }; }
+function startPrepare(cfg, only = '', why = '') {
+  if (claims.busy) return false;
+  Object.assign(claims, { busy: true, text: why || 'Готовлю документы…', dir: '' });
+  prepareClaims({ call: (q, m, b) => serverCall(cfg, q, m, b), chromePath: cfg.browser, cfg, only, log: (m) => { claims.text = m; console.log(m); } })
+    .then((r) => { Object.assign(claims, { text: r.text, dir: r.dir || '' }); })
+    .catch((e) => { claims.text = `Не получилось: ${e.message}`; })
+    .finally(() => { claims.busy = false; });
+  return true;
+}
+// После «Проверки глазами» с отметками «копия» на ВБ — документы для жалоб готовятся сами (просьба Марка 04.12.2026).
+// Ничего не отправляется: Марк смотрит документы, подписывает и сам даёт команду по каждому продавцу.
+review.onFinish = (st) => {
+  if (!(st.results || []).some((r) => /^wb/.test(r.sku) && r.verdict === 'copy' && !r.error)) return;
+  startPrepare(loadConfig(), '', 'Проверка закончена — готовлю документы для жалоб ВБ…');
+};
+
+const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
+  res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', ...extra });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 async function rawBody(req, limit = 2 * 1024 * 1024) {
@@ -241,6 +268,69 @@ const server = http.createServer(async (req, res) => {
       cfg.aiKey = key;
       saveConfig(cfg);
       return send(res, 200, { ok: true });
+    }
+    // Жалобы на продавцов ВБ.
+    if (p === '/api/pc/wb/claims/status') return send(res, 200, claimsStatus());
+    if (p === '/api/pc/wb/claims/prepare' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      // only — один продавец (проба: «сначала на одного, посмотреть, как пройдёт»).
+      if (!startPrepare(cfg, String(b.only || ''))) return send(res, 409, { error: 'Документы уже готовятся' });
+      return send(res, 200, claimsStatus());
+    }
+    // Архив документов: всех готовых продавцов (без key) или одного (key=…).
+    if (p === '/api/pc/wb/claims/zip' && req.method === 'GET') {
+      try {
+        const st = await serverCall(cfg, '/api/ozon/wb-claims');
+        const key = url.searchParams.get('key') || '';
+        const rows = key ? st.rows.filter((r) => r.key === key) : st.rows.filter((r) => r.status === 'prepared' || r.status === 'filled');
+        const zip = claimsZip(rows);
+        if (!zip) return send(res, 404, 'Документов ещё нет — сначала «Подготовить документы».', 'text/plain; charset=utf-8');
+        const name = `Жалобы ВБ ${key ? (rows[0]?.name || key) : 'все'} ${st.today}.zip`.replace(/[<>:"/\\|?*]+/g, ' ');
+        return send(res, 200, zip, 'application/zip', { 'Content-Disposition': `attachment; filename="claims.zip"; filename*=UTF-8''${encodeURIComponent(name)}` });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    // Посмотреть документ продавца прямо в окне (PDF открывается во встроенном просмотрщике Chrome).
+    if (p === '/api/pc/wb/claims/file' && req.method === 'GET') {
+      try {
+        const st = await serverCall(cfg, '/api/ozon/wb-claims');
+        const row = st.rows.find((r) => r.key === url.searchParams.get('key'));
+        const f = ['претензия-для-подписи.pdf', 'доказательства.pdf'].find((x) => x === url.searchParams.get('f'));
+        const full = row?.folder && f ? path.join(row.folder, f) : '';
+        if (!full || !existsSync(full)) return send(res, 404, 'Файла нет — подготовьте документы заново.', 'text/plain; charset=utf-8');
+        return send(res, 200, readFileSync(full), 'application/pdf');
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    // «Перепроверить уже найденное» (без нового поиска): открыть карточки ВБ с жалобой / подтверждённые, отметить удалённые.
+    if (p === '/api/pc/wb/claims/recheck' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      if (b.stop) { recheck.stop = true; return send(res, 200, claimsStatus()); }
+      if (recheck.running) return send(res, 409, { error: 'Перепроверка уже идёт' });
+      if (scanRunning(PATHS.lockWb)) return send(res, 409, { error: 'Идёт поиск на Wildberries — перепроверьте после него' });
+      Object.assign(recheck, { running: true, stop: false, text: 'Открываю карточки…' });
+      recheckKnown({ call: (q, m, bb) => serverCall(cfg, q, m, bb), chromePath: cfg.browser, profileDir: PATHS.profileWb, state: recheck, only: b.only === 'complained' ? 'complained' : '', log: (m) => { recheck.text = m; console.log(m); } })
+        .then((t) => { recheck.text = t; })
+        .catch((e) => { recheck.text = `Не получилось: ${e.message}`; })
+        .finally(() => { recheck.running = false; });
+      return send(res, 200, claimsStatus());
+    }
+    if (p === '/api/pc/wb/claims/fill' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      try {
+        const st = await serverCall(cfg, '/api/ozon/wb-claims');
+        const entry = st.rows.find((r) => r.key === String(b.key || ''));
+        if (!entry) return send(res, 404, { error: 'Нет такого продавца в журнале — сначала «Подготовить документы»' });
+        filler.chromePath = cfg.browser;
+        filler.fill({ entry, profile: st.profile, root: claimsRoot(cfg) }).catch(() => {});
+        return send(res, 200, claimsStatus());
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/pc/wb/claims/open' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      const dir = String(b.dir || '') || claimsRoot(cfg);
+      // Только папки внутри папки жалоб.
+      if (!path.resolve(dir).startsWith(path.resolve(claimsRoot(cfg)))) return send(res, 400, { error: 'Не та папка' });
+      mkdirSync(claimsRoot(cfg), { recursive: true });
+      return send(res, 200, { ok: openFolder(dir) });
     }
     // «Проверка глазами».
     if (p === '/api/pc/review/status') return send(res, 200, review.status());

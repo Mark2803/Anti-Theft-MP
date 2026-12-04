@@ -17,6 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
+import { normalizeProfile, profileGaps, claimGroups, markClaim, claimRows, claimStats, statsCsv, recheckTargets } from './src/common/wb-claims.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
@@ -486,6 +487,70 @@ const server = http.createServer(async (req, res) => {
         const f = files[n - 1];
         const ascii = f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
         return send(res, 200, f.text, 'text/plain; charset=utf-8', { 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name)}` });
+      }
+
+      // Жалобы на продавцов ВБ (04.12.2026). Кто в жалобах: находки ВБ со статусом «Копия, жалобы нет» (после «Проверки
+      // глазами»), без своих артикулов. Документы (PDF) и заполнение формы ВБ делает приложение на компьютере Марка.
+      if (p.startsWith('/api/ozon/wb-claims')) {
+        const readyGroups = async () => {
+          const settings = normalizeSettings(await readJson(FILES.settings, DEFAULT_SETTINGS));
+          const own = await ownSkuList();
+          const all = Object.values(await readJson(FILES.suspects, {})).filter((x) => x.mp === 'wb' || /^wb/.test(String(x.sku)));
+          const { kept } = excludeOwn(all, 'wb', mergeOwn(own.list, localOwn(settings, await readJson(FILES.originals, {}))));
+          return claimGroups(kept);
+        };
+        if (p === '/api/ozon/wb-claims' && req.method === 'GET') {
+          const profile = normalizeProfile(await readJson(FILES.wbClaimProfile, {}));
+          const { groups, noSeller } = await readyGroups();
+          const log = await readJson(FILES.wbClaims, {});
+          return send(res, 200, {
+            profile, gaps: profileGaps(profile), today: mskDate(),
+            rows: claimRows(log, mskDate()),
+            stats: claimStats(log, await readJson(FILES.suspects, {})),
+            ready: groups.map((g) => ({ key: g.key, id: g.id, name: g.name, count: g.items.length })), noSeller,
+          });
+        }
+        if (p === '/api/ozon/wb-claims/batch' && req.method === 'GET') {
+          const { groups, noSeller } = await readyGroups();
+          return send(res, 200, { profile: normalizeProfile(await readJson(FILES.wbClaimProfile, {})), day: mskDate(), groups, noSeller, log: await readJson(FILES.wbClaims, {}) });
+        }
+        // Статистика по продавцам и артикулам — в Excel.
+        if (p === '/api/ozon/wb-claims/stats.csv' && req.method === 'GET') {
+          const csv = statsCsv(claimStats(await readJson(FILES.wbClaims, {}), await readJson(FILES.suspects, {})));
+          return send(res, 200, csv, 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="antivor-wb-claims-${mskDate()}.csv"` });
+        }
+        // Сценарий «перепроверить уже найденное»: список карточек ВБ (жалоба подана / подтверждённые), робот на ПК открывает их.
+        if (p === '/api/ozon/wb-claims/recheck-list' && req.method === 'GET') {
+          return send(res, 200, { items: recheckTargets(await readJson(FILES.suspects, {}), { onlyComplained: url.searchParams.get('only') === 'complained' }) });
+        }
+        if (p === '/api/ozon/wb-claims/profile' && req.method === 'PUT') {
+          const profile = normalizeProfile(await readBody(req));
+          if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return fail(res, 400, 'BAD', 'Проверьте e-mail');
+          await update(FILES.wbClaimProfile, {}, () => profile);
+          return send(res, 200, { ok: true, profile, gaps: profileGaps(profile) });
+        }
+        if (p === '/api/ozon/wb-claims/mark' && req.method === 'POST') {
+          const b = await readBody(req);
+          const key = String(b.key || '').slice(0, 200);
+          if (!key) return fail(res, 400, 'BAD', 'Не указан продавец');
+          const day = mskDate();
+          const log = await update(FILES.wbClaims, {}, (cur) => {
+            if (!cur[key] && b.action !== 'prepared') throw Object.assign(new Error('Такого продавца нет в журнале жалоб'), { status: 404 });
+            return markClaim(cur, key, String(b.action || ''), { day, date: b.date, ticket: b.ticket, note: b.note, name: b.name, id: b.id, nms: b.nms, folder: b.folder });
+          });
+          // «Подано»: находки этого продавца — «Жалоба подана» с датой (и номером), как при ручной отметке.
+          if (b.action === 'filed') {
+            const e = log[key];
+            await update(FILES.suspects, {}, (all) => {
+              for (const nm of e.nms || []) {
+                const k = `wb${nm}`;
+                if (all[k] && all[k].status !== 'dismissed') all[k] = applyUserEdit(all[k], { complaintDate: e.filedAt, ...(e.ticket ? { ticket: e.ticket } : {}) });
+              }
+            });
+          }
+          return send(res, 200, { ok: true, entry: log[key] });
+        }
+        return fail(res, 404, 'NOT_FOUND', 'Не найдено');
       }
 
       if (p === '/api/wb/state' && req.method === 'GET') return send(res, 200, { ready: false });

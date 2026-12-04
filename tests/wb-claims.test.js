@@ -1,0 +1,149 @@
+// Жалобы на продавцов ВБ: кто попадает, текст претензии, журнал сроков (10 дней), поля формы.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  claimGroups, claimBody, evidenceBody, markClaim, claimRows, addDays, normalizeProfile, profileGaps,
+  safeName, folderName, docSlot, claimKey, CLAIM_DAYS, WB_FORM, readmeText,
+} from '../src/common/wb-claims.js';
+
+const wb = (nm, extra = {}) => ({
+  sku: `wb${nm}`, mp: 'wb', nm: String(nm), status: 'confirmed', state: 'active', archived: '',
+  seller: 'Магазин А', sellerId: '111', url: `https://www.wildberries.ru/catalog/${nm}/detail.aspx`,
+  pair: { mine: 'https://x/mine.jpg', theirs: 'https://x/theirs.webp' }, originalSku: '5001', photoPercent: 91, ...extra,
+});
+
+test('в жалобы — только подтверждённые копии ВБ, по продавцам, больше копий — выше', () => {
+  const list = {
+    a: wb(100001), b: wb(100002), c: wb(100003, { seller: 'Магазин Б', sellerId: '222' }),
+    d: wb(100004, { status: 'new' }),            // не проверено глазами
+    e: wb(100005, { status: 'complained' }),     // уже подано
+    f: wb(100006, { state: 'removed' }),         // карточки нет
+    g: wb(100007, { archived: '2026-12-01' }),   // в архиве
+    h: { sku: '123456789', status: 'confirmed', seller: 'Ozon' }, // Ozon
+    i: wb(100008, { seller: '', sellerId: '', sellerUrl: '' }), // без продавца
+    j: wb(100009, { sellerId: '', sellerUrl: 'https://www.wildberries.ru/seller/333' , seller: 'В' }),
+  };
+  const { groups, noSeller } = claimGroups(list, new Set(['100009']));
+  assert.deepEqual(groups.map((g) => [g.key, g.items.map((x) => x.nm)]), [['111', ['100001', '100002']], ['222', ['100003']]]);
+  assert.deepEqual(noSeller, ['100008']);
+  // номер продавца из ссылки
+  assert.equal(claimGroups({ j: list.j }).groups[0].key, '333');
+  assert.equal(claimKey('', 'Магазин'), 'name:магазин');
+});
+
+test('претензия адресована продавцу, все артикулы, подпись — пустая линия, без картинки подписи', () => {
+  const g = claimGroups({ a: wb(100001), b: wb(100002) }).groups[0];
+  const p = normalizeProfile({ holder: 'ИП Петров П. П.', email: 'a@b.ru', signer: 'Петров П. П.', rightDoc: 'договор № 1 от 01.01.2026' });
+  const html = claimBody(g, p, '2026-12-04');
+  assert.match(html, /Магазин А/);
+  assert.match(html, /номер продавца на Wildberries: 111/);
+  assert.match(html, /100001 100002/);
+  assert.match(html, /договор № 1 от 01\.01\.2026/);
+  assert.match(html, /«04» декабря 2026 г\./);
+  assert.match(html, /Печать отсутствует/);
+  assert.doesNotMatch(html, /<img/); // никакой картинки подписи / факсимиле
+  // незаполненное — линия для ручки
+  const empty = claimBody(g, normalizeProfile({}), '');
+  assert.match(empty, /class="line"/);
+  assert.match(empty, /«___»/);
+  // в тексте нет внедрённого HTML из названия продавца
+  const bad = claimBody({ ...g, name: '<script>x</script>' }, p, '2026-12-04');
+  assert.doesNotMatch(bad, /<script>/);
+});
+
+test('доказательства: их фото и наше, ссылка, сходство', () => {
+  const g = claimGroups({ a: wb(100001) }).groups[0];
+  const html = evidenceBody(g, normalizeProfile({}), '2026-12-04');
+  assert.match(html, /theirs\.webp/);
+  assert.match(html, /mine\.jpg/);
+  assert.match(html, /91 %/);
+  assert.match(html, /04\.12\.2026/);
+  assert.match(readmeText(g, normalizeProfile({ email: 'a@b.ru' }), '2026-12-04'), /«Отправить» сами/);
+});
+
+test('данные правообладателя: чистка и чего не хватает', () => {
+  const p = normalizeProfile({ inn: '77 01-234', object: '', noSeal: false });
+  assert.equal(p.inn, '7701234');
+  assert.ok(p.object.length > 0); // пустое — текст по умолчанию
+  assert.equal(p.noSeal, false);
+  assert.deepEqual(profileGaps(p), ['правообладатель', 'адрес', 'e-mail', 'кто подписывает', 'документ о праве']);
+});
+
+test('журнал: подано → срок 10 дней, просрочка, закрыто', () => {
+  assert.equal(CLAIM_DAYS, 10);
+  assert.equal(addDays('2026-12-25', 10), '2027-01-04');
+  let log = markClaim({}, '111', 'prepared', { day: '2026-12-04', id: '111', name: 'Магазин А', nms: ['100001'], folder: 'C:\\x' });
+  assert.equal(log['111'].status, 'prepared');
+  log = markClaim(log, '111', 'filled', { day: '2026-12-04' });
+  assert.equal(claimRows(log, '2026-12-04')[0].phase, 'filled');
+  log = markClaim(log, '111', 'filed', { day: '2026-12-05', date: '2026-12-04', ticket: 'A-1' });
+  assert.equal(log['111'].deadline, '2026-12-14');
+  let r = claimRows(log, '2026-12-10')[0];
+  assert.equal(r.phase, 'filed'); assert.equal(r.left, 4); assert.match(r.hint, /14\.12\.2026/);
+  r = claimRows(log, '2026-12-15')[0];
+  assert.equal(r.phase, 'overdue'); assert.match(r.hint, /Ответ некорректен/);
+  log = markClaim(log, '111', 'closed', { day: '2026-12-16', note: 'убрали фото' });
+  assert.equal(claimRows(log, '2026-12-20')[0].phase, 'closed');
+  assert.throws(() => markClaim(log, '111', 'нечто', { day: '2026-12-16' }));
+});
+
+test('просроченные — первыми', () => {
+  let log = markClaim({}, '1', 'prepared', { day: '2026-12-01', name: 'A', nms: ['100001'] });
+  log = markClaim(log, '2', 'prepared', { day: '2026-12-01', name: 'B', nms: ['100002'] });
+  log = markClaim(log, '2', 'filed', { day: '2026-12-01', date: '2026-12-01' });
+  assert.deepEqual(claimRows(log, '2026-12-20').map((r) => r.key), ['2', '1']);
+});
+
+test('имена папок для Windows', () => {
+  assert.equal(safeName('ООО "Рога/Копыта": лучшее?'), 'ООО Рога Копыта лучшее');
+  assert.equal(folderName(0, { name: 'Магазин А', id: '111' }), '01 Магазин А (111)');
+});
+
+test('форма ВБ: робот не нажимает отправку; файлы по подписям полей', () => {
+  assert.ok(WB_FORM.forbidden.test('Отправить'));
+  assert.ok(!WB_FORM.forbidden.test('Продолжить'));
+  assert.equal(docSlot('Доверенность на представителя'), 'authority');
+  assert.equal(docSlot('Выписка из ЕГРЮЛ'), 'authority');
+  assert.equal(docSlot('Жалоба или претензия'), 'claim');
+  assert.equal(docSlot('Фиксация нарушения'), 'evidence');
+  assert.equal(docSlot('Фиксация нарушения (жалоба или претензия)'), 'claim');
+  assert.equal(docSlot('Документы, подтверждающие права'), 'rights');
+  assert.equal(docSlot('Что-то ещё'), null);
+});
+
+test('статистика: по продавцу и артикулу — подано, удалено', async () => {
+  const { claimStats, statsCsv, recheckTargets } = await import('../src/common/wb-claims.js');
+  let log = markClaim({}, '111', 'prepared', { day: '2026-12-04', id: '111', name: 'Магазин А', nms: ['100001', '100002'] });
+  log = markClaim(log, '111', 'filed', { day: '2026-12-04', date: '2026-12-04' });
+  const suspects = {
+    wb100001: wb(100001, { status: 'complained', complaintDate: '2026-12-04', state: 'removed', removedAt: '2026-12-09' }),
+    wb100002: wb(100002, { status: 'complained', complaintDate: '2026-12-04' }),
+    wb100003: wb(100003),
+    wb100004: wb(100004, { status: 'new' }),
+  };
+  const st = claimStats(log, suspects);
+  assert.equal(st[0].total, 2); assert.equal(st[0].removed, 1);
+  assert.equal(st[0].skus[0].removedAt, '2026-12-09');
+  const csv = statsCsv(st);
+  assert.ok(csv.startsWith('﻿'));
+  assert.match(csv, /"100001";"";"удалена \/ фото заменили";"09\.12\.2026"/);
+  // перепроверка: поданные и подтверждённые, на месте; удалённые и новые — нет
+  assert.deepEqual(recheckTargets(suspects).map((x) => x.nm).sort(), ['100002', '100003']);
+  assert.deepEqual(recheckTargets(suspects, { onlyComplained: true }).map((x) => x.nm), ['100002']);
+});
+
+test('архив ZIP: читается стандартным распаковщиком', async () => {
+  const { zipStore } = await import('../src/common/zip.js');
+  const { execFileSync } = await import('node:child_process');
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const os = await import('node:os'); const path = await import('node:path');
+  const buf = zipStore([{ name: '01 Магазин/претензия.txt', data: Buffer.from('привет') }, { name: 'b.txt', data: 'x' }]);
+  assert.equal(buf.readUInt32LE(0), 0x04034b50);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'zip-'));
+  const f = path.join(dir, 'a.zip'); writeFileSync(f, buf);
+  try {
+    const out = execFileSync('python3', ['-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); z.testzip(); print("|".join(z.namelist())); print(z.read(z.namelist()[0]).decode())', f]).toString();
+    assert.match(out, /01 Магазин\/претензия\.txt\|b\.txt/);
+    assert.match(out, /привет/);
+  } catch (e) { if (e.code === 'ENOENT') return; throw e; } // нет python — проверили только заголовок
+});

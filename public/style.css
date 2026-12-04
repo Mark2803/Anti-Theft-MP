@@ -276,3 +276,17 @@ details.fold.danger .s-title { color: var(--red); }
 .more-bar .hint { margin-right: 6px; }
 #finds-toggle[aria-expanded="false"] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent-ink); }
 .rv-results li.gone { background: #eceff4; color: var(--muted); }
+
+/* Жалобы на продавцов ВБ (04.12.2026) */
+#claims .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+#claims .tbl { width: 100%; border-collapse: collapse; font-size: 14px; margin: 10px 0; }
+#claims .tbl th, #claims .tbl td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+#claims .tbl td:last-child { white-space: nowrap; }
+#claims .tbl button.small { padding: 5px 10px; font-size: 13px; margin: 0 4px 4px 0; }
+#claims tr.cl-overdue td { background: #fff1f1; }
+#claims tr.cl-filled td { background: #fff8e6; }
+#claims tr.cl-closed td { opacity: .6; }
+#claims .fold { margin-top: 12px; }
+#claims .chip { display: inline-flex; gap: 8px; align-items: center; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 99px; font-size: 14px; background: #fff; }
+#claims .btn.small { padding: 5px 10px; font-size: 13px; margin: 0 4px 4px 0; }
+#claims a.btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
