@@ -1,0 +1,437 @@
+// Жалобы на продавцов Wildberries с компьютера Марка (04.12.2026).
+//
+// 1) prepare — «Подготовить документы»: для каждого продавца с подтверждёнными копиями — папка
+//    Документы\Антивор\Жалобы ВБ\<дата>\<NN продавец (номер)>\ с файлами:
+//      претензия-для-подписи.pdf — претензия по шаблону ВБ, адресована продавцу, место для подписи пустое;
+//      претензия.doc — то же для правки в Word; доказательства.pdf — их фото рядом с нашими, ссылки, сходство;
+//      артикулы.txt — по одному в строке; ПРОЧТИ.txt — что делать.
+//    В папке дня — «ВСЕ претензии для печати.pdf» (все претензии подряд, напечатать и подписать пачкой).
+//    Подпись робот не ставит: ВБ не принимает электронную подпись, а факсимиле можно оспорить.
+// 2) fill — «Заполнить форму ВБ» у продавца: отдельное окно Chrome (свой профиль, вход в кабинет WB Partners —
+//    один раз вручную), робот выбирает тип и суть жалобы, ставит «Я правообладатель», e-mail/телефон, вводит артикулы,
+//    прикрепляет файлы и ОСТАНАВЛИВАЕТСЯ: галочку согласия и «Отправить» нажимает Марк. Если Марк отправил в этом
+//    окне — робот сам ставит «Подано» (отсчёт 10 дней); иначе Марк нажимает «Подано» на странице.
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { HOME } from './config.js';
+import { GONE_RE } from './review.js';
+import { zipStore } from '../src/common/zip.js';
+import {
+  claimBody, evidenceBody, htmlPage, wordDoc, readmeText, folderName, profileGaps, docSlot, WB_FORM,
+} from '../src/common/wb-claims.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Папка жалоб: «Документы\Антивор\Жалобы ВБ» (если «Документов» нет — рядом с настройками приложения).
+export function claimsRoot(cfg = {}) {
+  if (cfg.claimsDir) return cfg.claimsDir;
+  const docs = path.join(os.homedir(), 'Documents');
+  return existsSync(docs) ? path.join(docs, 'Антивор', 'Жалобы ВБ') : path.join(HOME, 'Жалобы ВБ');
+}
+
+// Папки с общими документами для всех жалоб — кладёт Марк один раз.
+export const SHARED = {
+  rights: 'Документы на права',   // договор с фотографом/дизайнером, акт с изображениями, исходники…
+  authority: 'Полномочия',         // выписка ЕГРИП/ЕГРЮЛ или доверенность
+};
+const DOC_EXT = /\.(pdf|jpe?g|png)$/i;
+const filesIn = (dir) => {
+  try { return readdirSync(dir).filter((f) => DOC_EXT.test(f) && statSync(path.join(dir, f)).isFile()).map((f) => path.join(dir, f)); } catch { return []; }
+};
+
+function ensureShared(root) {
+  const notes = {
+    rights: 'Положите сюда документы, подтверждающие ваше право на фото и инфографику (PDF, JPG или PNG):\r\nдоговор с фотографом или дизайнером об отчуждении права / авторского заказа и акт с изображениями,\r\nлибо исходники снимков с метаданными. Одного свидетельства о депонировании ВБ недостаточно,\r\nпереписка в мессенджерах не принимается.\r\nРобот прикрепляет эти файлы ко всем жалобам. ВБ принимает до 4 видов документов —\r\nесли файлов много, объедините их в один PDF.',
+    authority: 'Положите сюда выписку из ЕГРИП / ЕГРЮЛ (если подаёте сами) или доверенность (если подаёт представитель).\r\nРобот прикрепляет эти файлы ко всем жалобам.',
+  };
+  for (const [k, dir] of Object.entries(SHARED)) {
+    const full = path.join(root, dir);
+    mkdirSync(full, { recursive: true });
+    const readme = path.join(full, 'ПРОЧТИ.txt');
+    if (!existsSync(readme)) writeFileSync(readme, notes[k]);
+  }
+}
+
+// Отдельный Chrome без окна — только чтобы сделать PDF из HTML (картинки он скачивает сам).
+async function pdfBrowser(chromePath) {
+  return chromium.launch({ headless: true, ...(chromePath && existsSync(chromePath) ? { executablePath: chromePath } : {}) });
+}
+async function toPdf(browser, html, file) {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html, { waitUntil: 'load', timeout: 60_000 });
+    await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
+    await page.pdf({ path: file, format: 'A4', printBackground: true, preferCSSPageSize: true });
+  } finally { await page.close().catch(() => {}); }
+}
+
+// Подготовить документы. call(path, method, body) — запрос к серверу «Антивора» (с ключом робота).
+// only — ключ продавца: подготовить только его (проба на одном продавце).
+export async function prepareClaims({ call, chromePath, cfg = {}, log = console.log, only = '' }) {
+  const batch = await call('/api/ozon/wb-claims/batch');
+  const { profile, day, noSeller } = batch;
+  const groups = only ? batch.groups.filter((g) => g.key === only) : batch.groups;
+  if (only && !groups.length) return { ok: false, text: 'Этого продавца нет среди готовых к жалобе (нет подтверждённых копий).' };
+  if (!groups.length) {
+    return { ok: false, text: 'Нет продавцов для жалоб: в жалобы идут находки ВБ со статусом «Копия, жалобы нет» (после «Проверки глазами»).' };
+  }
+  const root = claimsRoot(cfg);
+  ensureShared(root);
+  const dayDir = path.join(root, day);
+  mkdirSync(dayDir, { recursive: true });
+  const gaps = profileGaps(profile);
+  if (gaps.length) log(`Внимание: не заполнено — ${gaps.join(', ')}. В претензии на этих местах будут пустые линии (можно дописать ручкой).`);
+  const browser = await pdfBrowser(chromePath);
+  const all = [];
+  const done = [];
+  try {
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      const dir = path.join(dayDir, folderName(i, g));
+      mkdirSync(dir, { recursive: true });
+      log(`${i + 1}/${groups.length}: «${g.name}» — ${g.items.length} арт.`);
+      const claim = claimBody(g, profile, day);
+      all.push(claim);
+      await toPdf(browser, htmlPage(`Претензия — ${g.name}`, claim), path.join(dir, 'претензия-для-подписи.pdf'));
+      writeFileSync(path.join(dir, 'претензия.doc'), wordDoc(`Претензия — ${g.name}`, claim));
+      await toPdf(browser, htmlPage(`Доказательства — ${g.name}`, evidenceBody(g, profile, day)), path.join(dir, 'доказательства.pdf'));
+      writeFileSync(path.join(dir, 'артикулы.txt'), g.items.map((x) => x.nm).join('\r\n'));
+      writeFileSync(path.join(dir, 'ПРОЧТИ.txt'), readmeText(g, profile, day));
+      await call('/api/ozon/wb-claims/mark', 'POST', { key: g.key, action: 'prepared', id: g.id, name: g.name, nms: g.items.map((x) => x.nm), folder: dir });
+      done.push(g.name);
+    }
+    if (!only) await toPdf(browser, htmlPage('Все претензии для печати', all.join('')), path.join(dayDir, 'ВСЕ претензии для печати.pdf'));
+  } finally { await browser.close().catch(() => {}); }
+  const warn = [];
+  if (noSeller?.length) warn.push(`Без продавца (не вошли): ${noSeller.join(' ')}`);
+  if (!filesIn(path.join(root, SHARED.rights)).length) warn.push(`Папка «${SHARED.rights}» пустая — положите туда договор/акт на фото.`);
+  if (!filesIn(path.join(root, SHARED.authority)).length) warn.push(`Папка «${SHARED.authority}» пустая — положите выписку ЕГРИП.`);
+  return { ok: true, dir: dayDir, count: done.length, text: `Готово: ${done.length} продавцов. Папка: ${dayDir}${warn.length ? `\n${warn.join('\n')}` : ''}` };
+}
+
+// Подписанный скан в папке продавца: файл со словом «подпис» в имени (кроме нашего «претензия-для-подписи.pdf»).
+export function signedScan(dir) {
+  return filesIn(dir).find((f) => /подпис/i.test(path.basename(f)) && !/для-подписи/i.test(path.basename(f))) || '';
+}
+
+// Открыть папку в Проводнике.
+export function openFolder(dir) {
+  if (!dir || !existsSync(dir)) return false;
+  if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [dir], { stdio: 'ignore', detached: true }).unref();
+  return true;
+}
+
+
+// Обычное окно Chrome со своим профилем и подключение к нему (как у «Проверки глазами»).
+export async function openChrome(chromePath, profileDir) {
+  if (!chromePath) throw new Error('Не найден Chrome — переустановите приложение');
+  const port = 9700 + Math.floor(Math.random() * 190);
+  const proc = spawn(chromePath, [`--user-data-dir=${profileDir}`, `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check', '--lang=ru-RU',
+    ...(process.env.CHROME_EXTRA_ARGS ? process.env.CHROME_EXTRA_ARGS.split(' ') : []), 'about:blank'], { stdio: 'ignore' });
+  let browser = null;
+  for (let i = 0; i < 40 && !browser; i++) {
+    await sleep(500);
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 5000 }); } catch { /* ещё запускается */ }
+  }
+  if (!browser) throw new Error('Не удалось открыть окно Chrome');
+  const ctx = browser.contexts()[0];
+  const page = ctx.pages()[0] || await ctx.newPage();
+  return { browser, page, proc };
+}
+async function closeChrome({ browser, proc }) {
+  await browser?.close().catch(() => {});
+  if (proc?.pid) {
+    if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+    else try { process.kill(proc.pid); } catch { /* уже закрыт */ }
+  }
+}
+
+// Архив для просмотра (04.12.2026, просьба Марка «скачать архивом — всё или одного продавца»):
+// папки продавцов из журнала (rows — записи с folder) + общий «ВСЕ претензии для печати.pdf» их дней.
+export function claimsZip(rows) {
+  const files = []; const days = new Set();
+  for (const r of rows) {
+    if (!r.folder || !existsSync(r.folder)) continue;
+    const top = path.basename(r.folder);
+    for (const f of readdirSync(r.folder)) {
+      const full = path.join(r.folder, f);
+      if (statSync(full).isFile()) files.push({ name: `${top}/${f}`, data: readFileSync(full) });
+    }
+    days.add(path.dirname(r.folder));
+  }
+  if (rows.length > 1) {
+    for (const d of days) {
+      const all = path.join(d, 'ВСЕ претензии для печати.pdf');
+      if (existsSync(all)) files.push({ name: `ВСЕ претензии для печати ${path.basename(d)}.pdf`, data: readFileSync(all) });
+    }
+  }
+  return files.length ? zipStore(files) : null;
+}
+
+// Сценарий «перепроверить уже найденное» (без нового поиска): робот по очереди открывает карточки ВБ
+// (жалоба подана / подтверждённые) в окне Chrome робота ВБ и отмечает на сервере: карточки нет → «Удалена».
+// Официального API ВБ, где видно чужие карточки или статус обращения правообладателя, нет (проверено 04.12.2026),
+// поэтому — через браузер, как «Проверка глазами».
+export async function recheckKnown({ call, chromePath, profileDir, state, log = console.log, only = '' }) {
+  const { items } = await call(`/api/ozon/wb-claims/recheck-list${only ? `?only=${only}` : ''}`);
+  Object.assign(state, { total: items.length, done: 0, gone: 0, alive: 0, errors: 0 });
+  if (!items.length) return 'Перепроверять нечего: нет находок ВБ с поданной жалобой или подтверждённых.';
+  const chrome = await openChrome(chromePath, profileDir);
+  try {
+    for (const it of items) {
+      if (state.stop) break;
+      let check;
+      try {
+        await chrome.page.goto(it.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        let verdict = 'wait';
+        for (let i = 0; i < 16 && verdict === 'wait'; i++) {
+          await sleep(700);
+          const r = await chrome.page.evaluate(() => ({ text: (document.body?.innerText || '').slice(0, 3000), title: Boolean(document.querySelector('h1, [class*="product-page__title"], [class*="productTitle"]')) })).catch(() => ({ text: '', title: false }));
+          verdict = GONE_RE.test(r.text) ? 'gone' : r.title ? 'card' : 'wait';
+        }
+        if (verdict === 'wait') check = { error: 'страница не открылась' };
+        else check = { exists: verdict === 'card' };
+      } catch (e) { check = { error: e.message.split('\n')[0] }; }
+      await call('/api/agent/ozon/recheck', 'POST', { sku: it.sku, check }).catch(() => {});
+      state.done++;
+      if (check.error) state.errors++; else if (check.exists) state.alive++; else state.gone++;
+      log(`Перепроверка ВБ ${state.done}/${items.length}: ${it.nm} — ${check.error ? `ошибка (${check.error})` : check.exists ? 'карточка на месте' : 'карточки нет'}`);
+      await sleep(3000 + Math.random() * 3000);
+    }
+  } finally { await closeChrome(chrome); }
+  return `Перепроверено ${state.done} из ${items.length}: карточки нет — ${state.gone}, на месте — ${state.alive}${state.errors ? `, не открылись — ${state.errors}` : ''}.`;
+}
+
+// --- Заполнение формы ВБ ---
+
+// Полоса поверх формы ВБ (в странице).
+function banner({ text, color }) {
+  let el = document.getElementById('antivor-claim');
+  if (!el) { el = document.createElement('div'); el.id = 'antivor-claim'; document.documentElement.appendChild(el); }
+  el.style.cssText = `position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:${color};color:#fff;font:600 15px/1.4 system-ui,sans-serif;padding:12px 18px;box-shadow:0 -4px 18px rgba(0,0,0,.35);white-space:pre-line;pointer-events:none`;
+  el.textContent = text;
+}
+
+export class ClaimFiller {
+  constructor({ chromePath, profileDir, call, log = console.log }) {
+    Object.assign(this, { chromePath, profileDir, call, log });
+    this.formUrl = WB_FORM.url; // адрес формы (для проверки на макете — другой)
+    this.state = { running: false, key: '', step: '', error: '', done: [] };
+  }
+
+  status() { return { ...this.state }; }
+
+  async ensureBrowser() {
+    if (this.page && !this.page.isClosed()) return;
+    ({ browser: this.browser, page: this.page, proc: this.proc } = await openChrome(this.chromePath, this.profileDir));
+    const ctx = this.browser.contexts()[0];
+    // Марк нажал «Отправить» в этом окне — запомним (сами мы эту кнопку не нажимаем никогда).
+    await this.page.exposeBinding('antivorSent', () => { this.sentAt = Date.now(); }).catch(() => {});
+    await ctx.addInitScript(() => {
+      document.addEventListener('click', (e) => {
+        const b = e.target?.closest?.('button');
+        if (b && /отправить/i.test(b.innerText || '') && e.isTrusted) window.antivorSent?.();
+      }, true);
+    });
+    this.browser.on('disconnected', () => { this.browser = null; this.page = null; });
+  }
+
+  step(t) { this.state.step = t; this.log(`Форма ВБ: ${t}`); }
+  async say(text, color = '#5b2a86') { await this.page.evaluate(banner, { text, color }).catch(() => {}); }
+
+  // Нажать кнопку по тексту. Кнопки отправки — запрещены.
+  async clickButton(text) {
+    if (WB_FORM.forbidden.test(text)) throw new Error('Робот не нажимает кнопки отправки');
+    const b = this.page.locator('button', { hasText: text }).filter({ hasNotText: WB_FORM.forbidden }).filter({ visible: true }).first();
+    await b.click({ timeout: 10_000 });
+  }
+
+  // Выпадающий список ВБ: открыть поле под подписью label и выбрать пункт, начинающийся с option.
+  async choose(label, option) {
+    const field = this.page.locator(`xpath=//*[normalize-space(text())="${label}"]/following::*[contains(normalize-space(.),"Выберите вариант") or @role="combobox"][1]`).first();
+    await field.click({ timeout: 10_000 }).catch(() => {});
+    await sleep(600);
+    const ok = await this.page.evaluate((opt) => {
+      const p = [...document.querySelectorAll('p,span,div')].find((e) => e.children.length === 0 && (e.textContent || '').trim().startsWith(opt));
+      let el = p;
+      for (let i = 0; i < 10 && el; i++) { const inp = el.querySelector?.('input[type=radio],input[type=checkbox]'); if (inp) { inp.click(); return true; } el = el.parentElement; }
+      if (p) { p.click(); return true; }
+      return false;
+    }, option);
+    await sleep(500);
+    return ok;
+  }
+
+  async radio(text) {
+    return this.page.evaluate((t) => {
+      const lab = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && (e.textContent || '').trim() === t);
+      let el = lab;
+      for (let i = 0; i < 8 && el; i++) { const inp = el.querySelector?.('input[type=radio]'); if (inp) { if (!inp.checked) inp.click(); return true; } el = el.parentElement; }
+      return false;
+    }, text);
+  }
+
+  // Поле ввода под подписью: заполнить, только если пустое (ВБ подставляет данные кабинета).
+  async fillIfEmpty(label, value) {
+    if (!value) return false;
+    const inp = this.page.locator(`xpath=//*[normalize-space(text())="${label}"]/following::input[1]`).first();
+    if (!(await inp.count())) return false;
+    if (String(await inp.inputValue().catch(() => '')).trim()) return true;
+    await inp.fill(value);
+    return true;
+  }
+
+  async waitText(re, ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (!this.page || this.page.isClosed()) throw new Error('окно формы закрыто');
+      const t = await this.page.evaluate(() => document.body?.innerText || '').catch(() => '');
+      if (re.test(t)) return t;
+      await sleep(1000);
+    }
+    return '';
+  }
+
+  // Заполнить обращение по продавцу. entry — запись журнала (folder, nms), profile — данные правообладателя, root — папка жалоб.
+  async fill({ entry, profile, root }) {
+    if (this.state.running) throw new Error('Робот уже заполняет форму');
+    Object.assign(this.state, { running: true, key: entry.key, step: '', error: '', done: [] });
+    this.sentAt = 0;
+    try {
+      const nms = (entry.nms || []).filter((x) => /^\d{5,12}$/.test(x));
+      if (!nms.length) throw new Error('У продавца нет артикулов');
+      if (!profile.email) throw new Error('Не указан e-mail в «Данных для претензии» — в форме ВБ он обязателен');
+      const files = {
+        claim: entry.folder ? signedScan(entry.folder) : '',
+        evidence: entry.folder && existsSync(path.join(entry.folder, 'доказательства.pdf')) ? path.join(entry.folder, 'доказательства.pdf') : '',
+        rights: filesIn(path.join(root, SHARED.rights)),
+        authority: filesIn(path.join(root, SHARED.authority)),
+      };
+      await this.ensureBrowser();
+      await this.page.bringToFront().catch(() => {});
+      this.step('открываю форму обращения');
+      await this.page.goto(this.formUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      await this.say('АНТИВОР: если ВБ просит войти — войдите в кабинет WB Partners в этом окне. Робот подождёт до 15 минут.');
+      let text = await this.waitText(/Жалоба на нарушение/, 15 * 60_000);
+      if (!text) {
+        // После входа ВБ мог открыть главную — вернёмся на форму.
+        await this.page.goto(this.formUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+        text = await this.waitText(/Жалоба на нарушение/, 60_000);
+        if (!text) throw new Error('Форма не открылась (нет входа в кабинет WB Partners?)');
+      }
+      const miss = [];
+      this.step('тип и суть жалобы');
+      if (!(await this.choose('Жалоба на нарушение', WB_FORM.type))) miss.push('«Жалоба на нарушение» → «Авторских прав»');
+      await this.waitText(/Суть жалобы/, 10_000);
+      if (!(await this.choose('Суть жалобы', WB_FORM.essence))) miss.push('«Суть жалобы» → «Незаконно используются объекты авторского права…»');
+      await this.waitText(/Контактная информация|Данные правообладателя/, 10_000);
+      this.step('данные правообладателя и контакты');
+      if (!(await this.radio(WB_FORM.holder))) miss.push('«Я правообладатель»');
+      await this.fillIfEmpty('Название компании (правообладателя)', profile.holder);
+      await this.fillIfEmpty('ФИО обращающегося', profile.signer);
+      if (!(await this.fillIfEmpty('E-mail', profile.email))) miss.push('E-mail');
+      await this.fillIfEmpty('Телефон', profile.phone.replace(/\D/g, ''));
+      await this.clickButton('Продолжить');
+      await sleep(1500);
+
+      this.step(`артикулы (${nms.length})`);
+      const okNms = await this.addArticles(nms);
+      if (okNms < nms.length) miss.push(`артикулы: введено ${okNms} из ${nms.length} — проверьте список (файл «артикулы.txt» в папке продавца)`);
+      await this.clickButton('Продолжить').catch(() => miss.push('кнопка «Продолжить» на шаге «Продавец и товары»'));
+      await sleep(1500);
+
+      this.step('документы');
+      miss.push(...await this.attach(files));
+      // Галочку согласия и «Отправить» — только Марк.
+      const note = [
+        'АНТИВОР: форма заполнена, ничего не отправлено.',
+        `Продавец: ${entry.name} · артикулов: ${nms.length}.`,
+        miss.length ? `Сделайте вручную: ${miss.join('; ')}.` : '',
+        'Проверьте все шаги, поставьте галочку согласия и нажмите «Отправить» сами.',
+      ].filter(Boolean).join('\n');
+      await this.say(note, miss.length ? '#b5451b' : '#1b6b3a');
+      this.state.done = miss;
+      await this.call('/api/ozon/wb-claims/mark', 'POST', { key: entry.key, action: 'filled' }).catch(() => {});
+      this.step(miss.length ? `заполнено, вручную: ${miss.join('; ')}` : 'заполнено — ждёт вашей проверки и «Отправить»');
+      this.watchSubmit(entry).catch(() => {});
+    } catch (e) {
+      this.state.error = e.message;
+      this.log(`Форма ВБ: ошибка — ${e.message}`);
+      await this.say(`АНТИВОР: ${e.message}. Дальше — вручную.`, '#b5451b');
+    } finally {
+      this.state.running = false;
+    }
+    return this.status();
+  }
+
+  // Шаг «Продавец и товары»: поле артикула → ввод → Enter / «Ок». Возвращает, сколько артикулов видно на странице.
+  async addArticles(nms) {
+    const input = this.page.locator('xpath=//input[contains(translate(@placeholder,"АРТИКУЛ","артикул"),"артикул") or contains(translate(@aria-label,"АРТИКУЛ","артикул"),"артикул")] | //*[contains(translate(normalize-space(text()),"АРТИКУЛ","артикул"),"артикул")]/following::input[not(@type="file") and not(@type="checkbox") and not(@type="radio")][1]').first();
+    if (!(await input.count())) return 0;
+    for (const nm of nms) {
+      await input.fill(nm).catch(() => {});
+      await input.press('Enter').catch(() => {});
+      await sleep(400);
+      const ok = this.page.locator('button', { hasText: /^\s*(Ок|OK|Добавить)\s*$/i }).first();
+      if (await ok.isVisible().catch(() => false)) await ok.click().catch(() => {});
+      await sleep(500);
+    }
+    const t = await this.page.evaluate(() => document.body?.innerText || '').catch(() => '');
+    return nms.filter((nm) => t.includes(nm)).length;
+  }
+
+  // Шаг «Документы»: каждому полю файла — свои файлы по подписи рядом. Возвращает, что осталось сделать вручную.
+  async attach(files) {
+    const miss = [];
+    if (!files.claim) miss.push('нет подписанного скана претензии в папке продавца (файл со словом «подпис» в имени) — прикрепите его');
+    const inputs = this.page.locator('input[type=file]');
+    const n = await inputs.count();
+    if (!n) return [...miss, 'поля для файлов не найдены — прикрепите документы вручную'];
+    const used = new Set();
+    for (let i = 0; i < n; i++) {
+      const inp = inputs.nth(i);
+      const label = await inp.evaluate((el) => {
+        let p = el; let t = '';
+        for (let k = 0; k < 6 && p && t.length < 20; k++) { p = p.parentElement; t = (p?.innerText || '').trim(); }
+        return t.slice(0, 300);
+      }).catch(() => '');
+      const slot = docSlot(label);
+      const multiple = await inp.evaluate((el) => el.multiple).catch(() => false);
+      // На ВБ претензия может быть в поле «фиксация нарушения (жалоба или претензия)» — тогда туда же и доказательства.
+      const withEv = slot === 'claim' && multiple && !used.has('evidence') && files.evidence;
+      const list = slot ? [].concat(files[slot] || [], withEv ? [files.evidence] : []).filter(Boolean) : [];
+      if (!slot || !list.length || used.has(slot)) continue;
+      await inp.setInputFiles(multiple ? list : list.slice(0, 1)).then(() => { used.add(slot); if (withEv) used.add('evidence'); }).catch(() => {});
+      await sleep(800);
+    }
+    // Одно общее поле для всех файлов.
+    if (!used.size && n === 1) {
+      const all = [files.claim, files.evidence, ...files.rights, ...files.authority].filter(Boolean);
+      const multiple = await inputs.first().evaluate((el) => el.multiple).catch(() => false);
+      if (all.length && multiple) { await inputs.first().setInputFiles(all).catch(() => {}); return miss; }
+    }
+    const names = { claim: 'подписанная претензия', evidence: 'доказательства.pdf', rights: 'документы на права', authority: 'выписка/доверенность' };
+    for (const k of Object.keys(names)) if (!used.has(k) && [].concat(files[k] || []).filter(Boolean).length) miss.push(`прикрепите: ${names[k]}`);
+    if (!files.rights.length) miss.push(`папка «${SHARED.rights}» пустая`);
+    if (!files.authority.length) miss.push(`папка «${SHARED.authority}» пустая`);
+    return miss;
+  }
+
+  // После ручного «Отправить»: если в течение 30 минут Марк нажал её и страница ушла с формы — «Подано».
+  async watchSubmit(entry) {
+    const end = Date.now() + 30 * 60_000;
+    while (Date.now() < end && this.page && !this.page.isClosed()) {
+      await sleep(2000);
+      const text = this.sentAt ? await this.page.evaluate(() => document.body?.innerText || '').catch(() => '') : '';
+      if (this.sentAt && (!this.page.url().includes('new-appeal') || /Обращение (успешно )?(отправлено|создано)/i.test(text))) {
+        await this.call('/api/ozon/wb-claims/mark', 'POST', { key: entry.key, action: 'filed' });
+        this.step(`«${entry.name}»: отправлено — отмечено «Подано», ответ продавца — в течение 10 дней`);
+        await this.say('АНТИВОР: обращение отправлено, в «Антиворе» отмечено «Подано». Срок ответа продавца — 10 дней.', '#1b6b3a');
+        return;
+      }
+    }
+  }
+}

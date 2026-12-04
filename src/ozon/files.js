@@ -19,6 +19,9 @@ export const FILES = {
   // Ключи API Ozon/WB «только чтение» — для списка своих SKU (03.12.2026); права 600, наружу — последние 4 знака.
   mpKeys: path.join(DIR, 'mp-keys.json'),
   ownSkus: path.join(DIR, 'own-skus.json'), // свои SKU Ozon / артикулы WB из API { ozon, wb, ozonAt, wbAt }
+  // Жалобы на продавцов ВБ (04.12.2026): данные правообладателя для претензии и журнал сроков по продавцам.
+  wbClaimProfile: path.join(DIR, 'wb-claim-profile.json'),
+  wbClaims: path.join(DIR, 'wb-claims.json'),
   aiKeys: path.join(DIR, 'ai-keys.json'), // ключи ИИ по провайдерам { deepseek: { key, folder, at }, … }; наружу — только последние 4 знака
 };
 

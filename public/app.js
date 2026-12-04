@@ -397,6 +397,7 @@ function renderWb() {
   } else if (!info) info = '<p>Поиск на Wildberries ещё не запускался.</p>';
   $('#wb-run-info').innerHTML = info;
   $('#wb-pc').hidden = !PC; $('#wb-nopc').hidden = PC;
+  if (mp === 'wb') loadClaims().catch((err) => { $('#cl-ready').textContent = `Жалобы: ${err.message}`; });
   if (f.dataset.dirty) return;
   for (const k of ['photoDir', 'photosPerRun', 'maxResults', 'copyPercent']) f.elements[k].value = w[k];
   for (const k of ['photoSearch', 'morePhotos', 'wholeImage']) f.elements[k].checked = w[k];
@@ -414,6 +415,125 @@ $('#wb-settings').addEventListener('submit', async (e) => {
   };
   try { await api('ozon/settings', { method: 'PUT', body: JSON.stringify({ ...state.settings, wb }) }); delete f.dataset.dirty; toast('Настройки Wildberries сохранены'); await load(); } catch (err) { toast(err.message); }
 });
+// --- Жалобы на продавцов ВБ (04.12.2026) ---
+let claims = null;
+const ruDay = (d) => (d ? String(d).split('-').reverse().join('.') : '—');
+async function loadClaims() {
+  claims = await api('ozon/wb-claims');
+  const f = $('#cl-profile');
+  if (!f.dataset.dirty) {
+    for (const [k, v] of Object.entries(claims.profile)) if (f.elements[k]) { if (f.elements[k].type === 'checkbox') f.elements[k].checked = v; else f.elements[k].value = v; }
+  }
+  $('#cl-gaps').textContent = claims.gaps.length ? `Не заполнено: ${claims.gaps.join(', ')}` : 'Заполнено';
+  const n = claims.ready.reduce((t, g) => t + g.count, 0);
+  $('#cl-ready').textContent = claims.ready.length
+    ? `Готовы к жалобе: ${claims.ready.length} продавцов, ${n} артикулов (${claims.ready.slice(0, 6).map((g) => `${g.name} — ${g.count}`).join('; ')}${claims.ready.length > 6 ? '; …' : ''}).`
+    : 'Новых копий для жалоб нет: отметьте находки «Копия» на «Проверке глазами».';
+  if (claims.noSeller?.length) $('#cl-ready').textContent += ` Без продавца (не войдут): ${claims.noSeller.length}.`;
+  $('#cl-prepare').disabled = !claims.ready.length;
+  $('#cl-ready-list').innerHTML = PC && claims.ready.length ? `<div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="ghost small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div>` : '';
+  const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
+  $('#cl-zip').hidden = !PC || !claims.rows.some((r) => r.status === 'prepared' || r.status === 'filled');
+  if (PC) $('#cl-zip').href = pcUrl('wb/claims/zip');
+  // Статистика: по продавцу — сколько артикулов, сколько уже удалено; по артикулу — состояние.
+  const st = claims.stats || [];
+  const tot = st.reduce((t, r) => t + r.total, 0); const rem = st.reduce((t, r) => t + r.removed, 0);
+  $('#cl-stats-sub').textContent = st.length ? `Продавцов: ${st.length}, артикулов: ${tot}, удалено: ${rem}` : 'Пока пусто';
+  $('#cl-stats').innerHTML = st.length ? `<table class="tbl"><thead><tr><th>Продавец</th><th>Подано</th><th>Удалено</th><th>Артикулы</th></tr></thead><tbody>${st.map((r) => `<tr>
+    <td><b>${esc(r.name)}</b>${r.id ? `<br><span class="hint">№ ${esc(r.id)}</span>` : ''}</td>
+    <td class="hint">${r.filedAt ? ruDay(r.filedAt) : '—'}</td>
+    <td><b>${r.removed}</b> из ${r.total}</td>
+    <td class="hint">${r.skus.map((x) => `<span title="${esc(x.stateText)}${x.lastCheckAt ? `, проверено ${ruDay(x.lastCheckAt)}` : ''}">${x.removed ? '✓' : '•'} ${esc(x.nm)}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table><p class="hint">✓ — карточки нет или фото заменили, • — карточка на месте (по последней проверке).</p>` : '';
+  $('#cl-recheck').hidden = !PC;
+  $('#cl-stats-csv').href = PC ? `api/ozon/wb-claims/stats.csv?k=${encodeURIComponent(KEY)}` : 'api/ozon/wb-claims/stats.csv';
+  const btn = (act, key, t, cls = 'ghost') => `<button class="${cls} small" type="button" data-cl="${act}" data-key="${esc(key)}">${t}</button>`;
+  $('#cl-rows').innerHTML = claims.rows.length ? `<table class="tbl"><thead><tr><th>Продавец</th><th>Арт.</th><th>Статус</th><th>Даты</th><th></th></tr></thead><tbody>${claims.rows.map((r) => `<tr class="cl-${r.phase}">
+    <td><b>${esc(r.name)}</b>${r.id ? `<br><span class="hint">№ ${esc(r.id)}</span>` : ''}</td>
+    <td>${(r.nms || []).length}</td>
+    <td><b>${esc(r.statusText)}</b>${r.hint ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}</td>
+    <td class="hint">готово ${ruDay(r.preparedAt)}${r.filedAt ? `<br>подано ${ruDay(r.filedAt)}${r.ticket ? `, № ${esc(r.ticket)}` : ''}<br>ответ до ${ruDay(r.deadline)}` : ''}${r.closedAt ? `<br>закрыто ${ruDay(r.closedAt)}` : ''}</td>
+    <td>${r.status !== 'closed' && r.status !== 'filed' && PC ? btn('fill', r.key, 'Заполнить форму ВБ', 'blue') : ''}
+      ${r.folder && PC ? `<a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'претензия-для-подписи.pdf' })}">Претензия</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'доказательства.pdf' })}">Доказательства</a><a class="btn ghost small" href="${pcUrl('wb/claims/zip', { key: r.key })}" download>Архив</a>${btn('folder', r.key, 'Папка')}` : ''}
+      ${r.status !== 'filed' && r.status !== 'closed' ? btn('filed', r.key, 'Подано') : ''}
+      ${r.status === 'filed' ? btn('closed', r.key, 'Закрыть') : ''}
+      ${r.status === 'closed' ? btn('reopen', r.key, 'Открыть снова') : ''}</td></tr>`).join('')}</tbody></table>` : '';
+  $('#cl-nopc').hidden = PC;
+  $('#cl-prepare').hidden = !PC; $('#cl-open').hidden = !PC;
+}
+$('#cl-profile').addEventListener('input', (e) => { e.currentTarget.dataset.dirty = '1'; });
+$('#cl-profile').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget;
+  const body = {};
+  for (const el of f.elements) if (el.name) body[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  try { await api('ozon/wb-claims/profile', { method: 'PUT', body: JSON.stringify(body) }); delete f.dataset.dirty; toast('Данные для претензии сохранены'); await loadClaims(); } catch (err) { toast(err.message); }
+});
+$('#cl-rows').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-cl]'); if (!b) return;
+  const key = b.dataset.key; const act = b.dataset.cl;
+  const row = claims?.rows.find((r) => r.key === key);
+  try {
+    if (act === 'fill') {
+      if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
+      await api('pc/wb/claims/fill', { method: 'POST', body: JSON.stringify({ key }) });
+      toast('Открываю форму ВБ в отдельном окне Chrome. Робот заполнит её и остановится — «Отправить» нажимаете вы.', 6000);
+      claimsWatch();
+      return;
+    }
+    if (act === 'folder') { await api('pc/wb/claims/open', { method: 'POST', body: JSON.stringify({ dir: row?.folder || '' }) }); return; }
+    if (act === 'filed') {
+      const date = prompt('Дата подачи (ДД.ММ.ГГГГ):', new Date().toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }));
+      if (date === null) return;
+      const m = date.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+      if (!m) { toast('Дата — в виде ДД.ММ.ГГГГ'); return; }
+      const ticket = prompt('Номер обращения на ВБ (если есть, можно пусто):', row?.ticket || '');
+      if (ticket === null) return;
+      await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'filed', date: `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, ticket: ticket.trim() }) });
+      toast('Отмечено «Подано»: ответ продавца — в течение 10 дней. Находки продавца — «Жалоба подана».');
+    } else if (act === 'closed') {
+      const note = prompt('Чем закончилось (например: продавец убрал фото / договорились / решение юриста ВБ):', '');
+      if (note === null) return;
+      await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'closed', note }) });
+    } else if (act === 'reopen') {
+      await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'reopen' }) });
+    }
+    await loadClaims(); await load();
+  } catch (err) { toast(err.message); }
+});
+// Пока готовятся документы или заполняется форма — показываем, что делает робот.
+let clTimer = null;
+function claimsWatch() {
+  if (clTimer) return;
+  clTimer = setInterval(async () => {
+    try {
+      const s = await api('pc/wb/claims/status');
+      const m = $('#cl-msg');
+      const t = s.busy ? s.text : s.fill?.running ? `Форма ВБ: ${s.fill.step}` : s.recheck?.running ? s.recheck.text : [s.text, s.fill?.step ? `Форма ВБ: ${s.fill.step}` : '', s.fill?.error ? `Ошибка: ${s.fill.error}` : '', s.recheck?.text || ''].filter(Boolean).join('\n');
+      m.hidden = !t; m.textContent = t; m.style.whiteSpace = 'pre-line';
+      $('#cl-recheck-stop').hidden = !s.recheck?.running;
+      if (!s.busy && !s.fill?.running && !s.recheck?.running) { clearInterval(clTimer); clTimer = null; await loadClaims(); await load(); }
+    } catch { /* нет связи */ }
+  }, 2000);
+}
+if (PC) {
+  $('#cl-prepare').addEventListener('click', async () => {
+    if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
+    if (claims?.gaps.length && !confirm(`Не заполнено: ${claims.gaps.join(', ')}. В претензии на этих местах будут пустые линии (можно дописать ручкой). Продолжить?`)) return;
+    try { await api('pc/wb/claims/prepare', { method: 'POST', body: '{}' }); toast('Готовлю документы — папка откроется сама.'); claimsWatch(); } catch (err) { toast(err.message); }
+  });
+  $('#cl-open').addEventListener('click', () => api('pc/wb/claims/open', { method: 'POST', body: '{}' }).catch((err) => toast(err.message)));
+  $('#cl-ready-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-only]'); if (!b) return;
+    if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
+    try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: b.dataset.only }) }); toast('Готовлю документы только на этого продавца — для пробы.'); claimsWatch(); } catch (err) { toast(err.message); }
+  });
+  $('#cl-recheck').addEventListener('click', async () => {
+    if (!confirm('Перепроверить уже найденное на ВБ (поданные жалобы и подтверждённые копии)? Откроется окно Chrome, робот по очереди откроет карточки. Новый поиск не запускается.')) return;
+    try { await api('pc/wb/claims/recheck', { method: 'POST', body: '{}' }); claimsWatch(); } catch (err) { toast(err.message); }
+  });
+  $('#cl-recheck-stop').addEventListener('click', () => api('pc/wb/claims/recheck', { method: 'POST', body: JSON.stringify({ stop: true }) }).catch(() => {}));
+}
+
 let wbFirst = true;
 async function wbRefresh() {
   const s = await api('pc/wb/status');
