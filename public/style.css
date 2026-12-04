@@ -171,6 +171,7 @@ details.fold.danger .s-title { color: var(--red); }
 .tag.okshop { background: #eef2f7; color: var(--muted); }
 .tag.disputed { background: #fff3cd; color: #7a5a00; }
 .tag.wb { background: #f3e3ff; color: #7b1fa2; }
+.tag.inner { background: #e3f2fd; color: #0d47a1; }
 .acts { display: flex; flex-direction: column; gap: 8px; }
 .acts .two { flex-wrap: nowrap; }
 .acts .two button { flex: 1; padding: 10px 8px; font-weight: 700; }

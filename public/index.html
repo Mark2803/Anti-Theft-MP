@@ -304,7 +304,13 @@
         <legend>Поиск по фото Wildberries</legend>
         <label class="check"><input type="checkbox" name="photoSearch"> Искать копии через поиск по фото Wildberries</label>
         <label class="check"><input type="checkbox" name="wholeImage"> Искать по всему фото (рекомендуется; без галочки ВБ ищет по вырезанному «предмету» и находит просто похожие товары)</label>
-        <label class="check"><input type="checkbox" name="morePhotos"> Если обложка похожа наполовину (60–75 %) — сверять и другие фото карточки (до 6)</label>
+        <label class="check"><input type="checkbox" name="morePhotos"> Сверять и фото внутри карточки (2-е, 3-е, …) — ловит продавцов, которые ставят свою обложку, а слайды и инфографику берут ваши</label>
+        <div class="grid3">
+          <label>Фото после обложки<input type="number" name="innerPhotos" min="1" max="14"></label>
+          <label>У первых N товаров выдачи<input type="number" name="innerTop" min="0" max="1000"></label>
+          <label>Не больше фото за прогон<input type="number" name="innerMaxPerRun" min="0" max="10000"></label>
+        </div>
+        <p class="hint">Если обложка не совпала, робот смотрит ещё несколько фото карточки: у первых N товаров каждой выдачи и у всех, чья обложка похожа наполовину (60–75 %). По умолчанию 5 фото у 40 товаров, не больше 800 фото за прогон — это примерно +5–10 минут к прогону. Найденное так помечается «совпало N-е фото, не обложка».</p>
         <label>Папка с вашими фото на компьютере<input name="photoDir" placeholder="например C:\Users\Марк\Pictures\Чай — пусто: фото ваших карточек Ozon"></label>
         <p class="hint">Пусто — робот сам скачает фото ваших карточек Ozon (обложки и слайды) в папку %LOCALAPPDATA%\Antivor\wb-photos и будет загружать их оттуда. Можно указать свою папку с исходниками фото (jpg, png, webp; вложенные папки — на один уровень).</p>
       </fieldset>

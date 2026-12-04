@@ -324,10 +324,10 @@ function renderList() {
       <label class="pick" title="Выбрать"><input type="checkbox" data-pick${selected.has(x.sku) ? ' checked' : ''}></label>
       <div class="pics">
         <figure>${pic(pair.mine)}<figcaption>Моё (${esc(x.mineFile || x.originalSku)})</figcaption></figure>
-        <figure>${pic(pair.theirs || x.image)}<figcaption>Их</figcaption></figure>
+        <figure>${pic(pair.theirs || x.image)}<figcaption>Их${x.theirPhoto > 1 ? ` · ${x.theirPhoto}-е фото карточки` : ''}</figcaption></figure>
       </div>
       <div class="info">
-        <div class="ttl">${x.mp === 'wb' ? `<span class="tag wb">ВБ</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">арт. ${esc(x.nm || x.sku)}</a>` : `<a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a>`} ${badge}${isDisputed(x) && x.status === 'new' ? ' <span class="tag disputed">спорное</span>' : ''}</div>
+        <div class="ttl">${x.mp === 'wb' ? `<span class="tag wb">ВБ</span> <a href="${esc(x.url)}" target="_blank" rel="noopener">арт. ${esc(x.nm || x.sku)}</a>` : `<a href="${esc(x.url)}" target="_blank" rel="noopener">SKU ${esc(x.sku)}</a>`} ${badge}${x.theirPhoto > 1 ? ` <span class="tag inner" title="Обложка у них своя, а ${x.theirPhoto}-е фото карточки — ваше">совпало ${x.theirPhoto}-е фото, не обложка</span>` : ''}${isDisputed(x) && x.status === 'new' ? ' <span class="tag disputed">спорное</span>' : ''}</div>
         <div class="name">${esc(x.title || '—')}</div>
         <div class="meta">Продавец: ${x.sellerUrl ? `<a href="${esc(x.sellerUrl)}" target="_blank" rel="noopener">${esc(x.seller || '—')}</a>` : esc(x.seller || '—')}</div>
         <div class="meta">Фото: <b>${x.photoPercent} %</b>${x.photoNow !== undefined && x.photoNow !== x.photoPercent ? ` (сейчас ${x.photoNow} %)` : ''}${x.textPercent ? ` · описание: <b>${x.textPercent} %</b>` : ''} · найдена ${fmtDate(x.foundAt)}</div>
@@ -391,14 +391,14 @@ function renderWb() {
   const lastWb = (state.runs || []).find(isWbRun);
   if (lastWb) {
     info += finalInfo(lastWb);
-    info += statRow([[lastWb.found, 'новых копий', true], [lastWb.photos, 'поисков по фото'], [lastWb.results, 'товаров в выдаче'], [lastWb.detailed ?? 0, 'сверено нейросетью'], [lastWb.cached || undefined, 'проверены раньше'], [lastWb.already, 'уже в списке'], [lastWb.mine, 'ваших']]);
+    info += statRow([[lastWb.found, 'новых копий', true], [lastWb.photos, 'поисков по фото'], [lastWb.results, 'товаров в выдаче'], [lastWb.detailed ?? 0, 'сверено нейросетью'], [lastWb.inner || undefined, 'фото внутри карточек'], [lastWb.innerFound || undefined, 'копий не по обложке', true], [lastWb.cached || undefined, 'проверены раньше'], [lastWb.already, 'уже в списке'], [lastWb.mine, 'ваших']]);
     if (lastWb.error) info += `<p class="err">Поиск прервался: ${esc(lastWb.error)}</p>`;
     for (const n of lastWb.notes || []) if (!/^Wildberries: поисков/.test(n)) info += `<p class="note">${esc(n)}</p>`;
   } else if (!info) info = '<p>Поиск на Wildberries ещё не запускался.</p>';
   $('#wb-run-info').innerHTML = info;
   $('#wb-pc').hidden = !PC; $('#wb-nopc').hidden = PC;
   if (f.dataset.dirty) return;
-  for (const k of ['photoDir', 'photosPerRun', 'maxResults', 'copyPercent']) f.elements[k].value = w[k];
+  for (const k of ['photoDir', 'photosPerRun', 'maxResults', 'copyPercent', 'innerPhotos', 'innerTop', 'innerMaxPerRun']) f.elements[k].value = w[k];
   for (const k of ['photoSearch', 'morePhotos', 'wholeImage']) f.elements[k].checked = w[k];
   f.elements.mySellers.value = w.mySellers.join('\n');
   f.elements.myNms.value = w.myNms.join('\n');
@@ -409,7 +409,9 @@ $('#wb-settings').addEventListener('submit', async (e) => {
   const f = e.currentTarget;
   const wb = {
     photoDir: f.elements.photoDir.value.trim(), photosPerRun: Number(f.elements.photosPerRun.value), maxResults: Number(f.elements.maxResults.value),
-    copyPercent: Number(f.elements.copyPercent.value), photoSearch: f.elements.photoSearch.checked, morePhotos: f.elements.morePhotos.checked,
+    copyPercent: Number(f.elements.copyPercent.value),
+    innerPhotos: Number(f.elements.innerPhotos.value), innerTop: Number(f.elements.innerTop.value), innerMaxPerRun: Number(f.elements.innerMaxPerRun.value),
+    photoSearch: f.elements.photoSearch.checked, morePhotos: f.elements.morePhotos.checked,
     wholeImage: f.elements.wholeImage.checked, mySellers: f.elements.mySellers.value.split('\n'), myNms: f.elements.myNms.value.split('\n'),
   };
   try { await api('ozon/settings', { method: 'PUT', body: JSON.stringify({ ...state.settings, wb }) }); delete f.dataset.dirty; toast('Настройки Wildberries сохранены'); await load(); } catch (err) { toast(err.message); }
