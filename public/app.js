@@ -61,9 +61,9 @@ async function api(p, opt = {}) {
   if (!res.ok) throw Object.assign(new Error(body?.error?.message || (typeof body?.error === 'string' ? body.error : '') || `Ошибка ${res.status}`), { status: res.status });
   return body;
 }
-function toast(msg) {
+function toast(msg, ms = 3500) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3500);
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms);
 }
 const pic = (u) => (u ? `<img loading="lazy" src="${esc(u)}" alt="">` : '<div class="noimg">нет фото</div>');
 const fmtDate = (d) => (d ? d.split('-').reverse().join('.') : '—');
@@ -88,7 +88,45 @@ async function load() {
   state = await api('ozon/state');
   render();
   showAi();
+  showMpKeys();
 }
+
+// --- Ключи Ozon/WB «только чтение» для своих SKU (03.12.2026) ---
+function showMpKeys() {
+  const k = state.mpKeys;
+  if (!k) return;
+  const when = (t) => (t ? new Date(t).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) : '');
+  const part = (name, key, n, at) => (key.set
+    ? `${name}: ключ сохранён (…${esc(key.tail)}), ваших ${name === 'Ozon' ? 'SKU' : 'артикулов'} — ${n}${at ? `, список от ${when(at)}` : ''}`
+    : `${name}: ключ не введён — сверка только с вашими SKU из настроек`);
+  $('#mp-own-info').innerHTML = `${part('Ozon', k.ozon, k.own.ozon, k.own.ozonAt)}<br>${part('Wildberries', k.wb, k.own.wb, k.own.wbAt)}`;
+  $('#mp-ozon-id').placeholder = k.ozon.clientId || 'например 123456';
+  $('#mp-ozon-key').placeholder = k.ozon.set ? `сохранён: …${k.ozon.tail} (вставьте новый, чтобы заменить)` : 'вставьте ключ';
+  $('#mp-wb-token').placeholder = k.wb.set ? `сохранён: …${k.wb.tail} (вставьте новый, чтобы заменить)` : 'вставьте токен';
+  $('#mp-ozon-del').hidden = !k.ozon.set;
+  $('#mp-wb-del').hidden = !k.wb.set;
+}
+async function mpKeysCall(path, body, wait) {
+  $('#mp-keys-msg').textContent = wait;
+  try {
+    const r = await api(path, { method: 'POST', body: JSON.stringify(body || {}) });
+    const i = r.info.own;
+    $('#mp-keys-msg').textContent = !r.info.ozon.set && !r.info.wb.set ? 'Ключи не введены — сверка только с вашими SKU из настроек.'
+      : r.ok ? `✓ Ваших SKU Ozon: ${i.ozon}, артикулов WB: ${i.wb}. Они не попадут в TXT.`
+      : `✗ ${r.errors.join('; ')}`;
+    toast($('#mp-keys-msg').textContent, 12000);
+    for (const id of ['#mp-ozon-id', '#mp-ozon-key', '#mp-wb-token']) $(id).value = '';
+    await load();
+  } catch (e) { $('#mp-keys-msg').textContent = `✗ ${e.message}`; toast(`✗ ${e.message}`, 12000); }
+}
+$('#mp-keys-save').addEventListener('click', () => {
+  const body = { ozonClientId: $('#mp-ozon-id').value.trim(), ozonApiKey: $('#mp-ozon-key').value.trim(), wbToken: $('#mp-wb-token').value.trim() };
+  if (!body.ozonClientId && !body.ozonApiKey && !body.wbToken) return toast('Вставьте ключ Ozon или токен WB');
+  mpKeysCall('ozon/mp-keys', body, 'Сохраняю и загружаю ваши SKU…');
+});
+$('#mp-keys-test').addEventListener('click', () => mpKeysCall('ozon/mp-keys/test', {}, 'Загружаю ваши SKU из Ozon и WB…'));
+$('#mp-ozon-del').addEventListener('click', () => { if (confirm('Удалить ключ Ozon?')) mpKeysCall('ozon/mp-keys', { remove: 'ozon' }, 'Удаляю…'); });
+$('#mp-wb-del').addEventListener('click', () => { if (confirm('Удалить токен WB?')) mpKeysCall('ozon/mp-keys', { remove: 'wb' }, 'Удаляю…'); });
 
 function render() {
   const s = state.summaryByMp?.[mp] || state.summary;
@@ -142,7 +180,9 @@ function render() {
   for (const c of document.querySelectorAll('#sum .card')) c.classList.toggle('active', c.dataset.go === view);
   $('#sku-txt').dataset.view = csvView;
   $('#sku-txt').textContent = mp === 'wb' ? 'Артикулы копий (TXT)' : 'SKU копий (TXT)';
-  $('#sku-txt').title = `${mp === 'wb' ? 'Артикулы ВБ' : 'SKU Ozon'} через пробел, не больше 1000 символов в файле`;
+  $('#sku-txt').title = mp === 'wb'
+    ? 'Один TXT-файл: продавец за продавцом — название магазина, номер продавца, ниже его артикулы-копии'
+    : 'SKU Ozon через пробел, не больше 1000 символов в файле';
   showFinds();
   // Тексты, которые зависят от вкладки.
   $('#add-sku-label').textContent = mp === 'wb' ? 'Артикул копии на Wildberries' : 'SKU копии';
@@ -752,14 +792,20 @@ document.addEventListener('click', (e) => {
 });
 
 // SKU копий в TXT: сервер раскладывает SKU по файлам (не больше 1000 символов в файле,
-// SKU не разрывается), страница скачивает файлы по очереди.
+// SKU не разрывается; ВБ — один файл, разбитый по продавцам), страница скачивает файлы по очереди.
 $('#sku-txt').addEventListener('click', async (e) => {
   e.preventDefault();
   const view = e.currentTarget.dataset.view || 'all';
   try {
     const q = `view=${encodeURIComponent(view)}&mp=${mp}`;
-    const { files } = await api(`ozon/export-sku?${q}`);
-    if (!files.length) return toast(mp === 'wb' ? 'В этом списке нет артикулов копий Wildberries' : 'В этом списке нет SKU копий Ozon');
+    const { files, removed = [], ownCheck, sellers } = await api(`ozon/export-sku?${q}`);
+    // Последняя проверка (03.12.2026): свои SKU в файл не попадают. Говорим, сколько убрано и откуда взят список своих.
+    const name = mp === 'wb' ? 'Wildberries' : 'Ozon';
+    const own = (removed.length ? `Убраны ваши ${mp === 'wb' ? 'артикулы' : 'SKU'} (${removed.length}): ${removed.map((r) => r.code).join(' ')}. ` : '')
+      + (ownCheck && !ownCheck.configured ? `Внимание: ключ ${name} не введён — сверено только с вашими SKU из настроек (блок «Ваши SKU не попадают в TXT»). ` : '')
+      + (ownCheck?.errors?.length ? `Внимание: ${ownCheck.errors.join('; ')} — взят прошлый список (${ownCheck.count}). ` : '');
+    const ms = own ? 12000 : 3500;
+    if (!files.length) return toast(own + (mp === 'wb' ? 'В этом списке нет артикулов копий Wildberries' : 'В этом списке нет SKU копий Ozon'), ms);
     for (let i = 0; i < files.length; i++) {
       const a = document.createElement('a');
       a.href = `api/ozon/export-sku?${q}&part=${i + 1}${PC ? `&k=${KEY}` : ''}`;
@@ -768,6 +814,8 @@ $('#sku-txt').addEventListener('click', async (e) => {
       if (i < files.length - 1) await new Promise((r) => setTimeout(r, 400));
     }
     const n = files.reduce((t, f) => t + f.count, 0);
-    toast(`Скачано файлов: ${files.length} (${mp === 'wb' ? 'артикулов' : 'SKU'}: ${n})`);
+    toast(mp === 'wb'
+      ? `${own}Скачан один файл: продавцов с копиями ${sellers}, артикулов ${n}`
+      : `${own}Скачано файлов: ${files.length} (SKU: ${n})`, ms);
   } catch (err) { toast(err.message); }
 });

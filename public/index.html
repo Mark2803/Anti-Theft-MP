@@ -169,6 +169,29 @@
     <div id="originals" class="originals"></div>
   </details>
 
+  <details class="box fold" id="mp-keys-box">
+    <summary><span class="s-title">Ваши SKU не попадают в TXT</span><span class="s-sub">Ключи Ozon и Wildberries «только чтение»: робот сам узнаёт ваши SKU и убирает их из файлов для жалоб</span></summary>
+    <div class="ai-box">
+      <p class="hint" id="mp-own-info"></p>
+      <div class="row">
+        <label>Ozon: Client-Id<input id="mp-ozon-id" autocomplete="off" inputmode="numeric"></label>
+        <label>Ozon: API-ключ<input type="password" id="mp-ozon-key" autocomplete="off"></label>
+      </div>
+      <p class="hint">Кабинет Ozon → Настройки → Seller API → «Сгенерировать ключ», роль «Только чтение» (Read only).</p>
+      <div class="row">
+        <label>Wildberries: токен<input type="password" id="mp-wb-token" autocomplete="off"></label>
+      </div>
+      <p class="hint">Кабинет WB → Настройки → Доступ к API → «Создать токен», категория «Контент», галочка «Только на чтение».</p>
+      <div class="row">
+        <button type="button" id="mp-keys-save" class="ghost">Сохранить ключи</button>
+        <button type="button" id="mp-keys-test" class="ghost">Проверить / обновить список</button>
+        <button type="button" id="mp-ozon-del" class="ghost" hidden>Удалить ключ Ozon</button>
+        <button type="button" id="mp-wb-del" class="ghost" hidden>Удалить токен WB</button>
+      </div>
+      <p class="hint" id="mp-keys-msg"></p>
+    </div>
+  </details>
+
   <div id="ozon" data-mp-only="ozon">
 
 
