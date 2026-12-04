@@ -300,3 +300,4 @@ details.fold.danger .s-title { color: var(--red); }
 .src-alts li .src-img { width: 64px; height: 64px; }
 .src-tbl { table-layout: fixed; width: 100%; }
 .src-tbl th:first-child { width: 130px; } .src-tbl th:last-child { width: 380px; }
+.chip.picked { outline: 2px solid var(--wb, #8b2fc9); }

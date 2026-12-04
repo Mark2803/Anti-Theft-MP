@@ -438,7 +438,7 @@ async function loadClaims() {
   if (claims.noSeller?.length) $('#cl-ready').textContent += ` Без продавца (не войдут): ${claims.noSeller.length}.`;
   $('#cl-prepare').disabled = !claims.ready.length;
   // Проба на одном продавце (04.12.2026, Марк не нашёл кнопку): список продавцов виден и на сайте, и в окне приложения.
-  $('#cl-ready-list').innerHTML = claims.ready.length ? `<p class="hint"><b>Проба на одном продавце:</b> нажмите «Только этого (проба)» у продавца — документы подготовятся только на него.${PC ? '' : ' Готовит их приложение на компьютере: кнопка откроет окно «Антивор», там нажмите её ещё раз.'}</p><div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="${PC ? 'blue' : 'ghost'} small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div>` : '';
+  $('#cl-ready-list').innerHTML = claims.ready.length ? `<p class="hint"><b>Проба на одном продавце:</b> нажмите «Только этого (проба)» у продавца — документы подготовятся только на него.${PC ? '' : ' Готовит их приложение на компьютере: кнопка откроет окно «Антивор» сразу на вкладке «Wildberries» и начнёт пробу.'}</p><div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="${PC ? 'blue' : 'ghost'} small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div>` : '';
   const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
   $('#cl-zip').hidden = !PC || !claims.rows.some((r) => r.status === 'prepared' || r.status === 'filled');
   if (PC) $('#cl-zip').href = pcUrl('wb/claims/zip');
@@ -533,9 +533,10 @@ if (PC) {
 // «Открыть папку жалоб» — и на сайте: ссылка antivor://claims открывает папку через приложение на компьютере.
 if (!PC) {
   $('#cl-ready-list').addEventListener('click', (e) => {
-    if (!e.target.closest('[data-only]')) return;
-    location.href = 'antivor://open';
-    toast('Открываю окно «Антивор» на компьютере. Там: вкладка «Wildberries» → «Жалобы на продавцов ВБ» → «Только этого (проба)» у этого продавца.', 8000);
+    const b = e.target.closest('[data-only]'); if (!b) return;
+    // Окно приложения откроется сразу на вкладке «Wildberries» и начнёт пробу на этого продавца.
+    location.href = `antivor://proba/${encodeURIComponent(b.dataset.only)}`;
+    toast('Открываю окно «Антивор» на компьютере: вкладка «Wildberries», документы только на этого продавца (Chrome может спросить разрешение).', 8000);
   });
 }
 $('#cl-open').addEventListener('click', () => {
@@ -915,6 +916,24 @@ if (PC) {
 }
 
 if (await login()) {
+  // Окно открыто по кнопке с сайта (04.12.2026, Марк: «нажал "Только этого (проба)" — попадаю не туда»):
+  // ?mp=wb — сразу вкладка Wildberries; &proba=<продавец> — блок жалоб и подготовка документов только на этого продавца.
+  const sp = new URLSearchParams(location.search);
+  const wantMp = sp.get('mp'); const proba = sp.get('proba') || '';
+  if (wantMp === 'wb' || proba) {
+    history.replaceState(null, '', `${location.pathname}?k=${encodeURIComponent(KEY)}`);
+    document.querySelector('[data-tab="wb"]')?.click();
+    try { await loadClaims(); } catch { /* покажет блок с ошибкой */ }
+    $('#claims').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (proba && PC) {
+      const chip = [...document.querySelectorAll('#cl-ready-list [data-only]')].find((b) => b.dataset.only === proba);
+      if (!chip) toast('Этого продавца нет среди готовых к жалобе — выберите продавца в списке «Проба на одном продавце».', 8000);
+      else {
+        chip.closest('.chip')?.classList.add('picked');
+        try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: proba }) }); toast(`Готовлю документы только на «${chip.closest('.chip')?.textContent.split(' — ')[0] || 'продавца'}» — для пробы.`, 6000); claimsWatch(); } catch (err) { toast(err.message, 6000); }
+      }
+    }
+  }
   if (PC) {
     let wasRunning = false;
     let rvWas = false;

@@ -31,6 +31,14 @@ const URL_UI = `http://127.0.0.1:${PORT}/?k=${KEY}`;
 const WANT_RUN = /antivor:\/*run/i.test(process.argv.slice(2).join(' '));
 // antivor://claims — открыть папку жалоб ВБ (кнопка «Открыть папку жалоб» на странице сайта, 04.12.2026).
 const WANT_CLAIMS = /antivor:\/*claims/i.test(process.argv.slice(2).join(' '));
+// antivor://proba/<продавец> — кнопка «Только этого (проба)» на сайте (04.12.2026): окно сразу на вкладке «Wildberries»,
+// в блоке жалоб, подготовка документов только на этого продавца.
+const PROBA = (() => {
+  const m = process.argv.slice(2).join(' ').match(/antivor:\/*proba\/?([^\s"]*)/i);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]).replace(/\/+$/, '').slice(0, 200); } catch { return ''; }
+})();
+const urlUi = () => (PROBA !== null ? `${URL_UI}&mp=wb${PROBA ? `&proba=${encodeURIComponent(PROBA)}` : ''}` : URL_UI);
 
 // Страница «Антивора» открывается отдельным окном-приложением Chrome/Edge со своим пустым
 // профилем (без адресной строки, без личного профиля Марка). Если браузер не найден — обычным браузером.
@@ -408,7 +416,7 @@ server.on('error', (e) => {
         ? fetch(`http://127.0.0.1:${PORT}/api/pc/wb/claims/open`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
         : Promise.resolve();
     ask.finally(() => {
-      if (!WANT_CLAIMS) { openBrowser(URL_UI); console.log('«Антивор» уже открыт — показываю окно.'); }
+      if (!WANT_CLAIMS) { openBrowser(urlUi()); console.log('«Антивор» уже открыт — показываю окно.'); }
       setTimeout(() => process.exit(0), 1500);
     });
     return;
@@ -421,5 +429,5 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('а страницу можно снова открыть ярлыком «Антивор».');
   if (WANT_RUN && startScan()) console.log('Робот запущен по ссылке со страницы «Антивора».');
   if (WANT_CLAIMS) openClaimsFolder(loadConfig());
-  openBrowser(URL_UI);
+  openBrowser(urlUi());
 });
