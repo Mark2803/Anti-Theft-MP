@@ -22,6 +22,7 @@ export const FILES = {
   // Жалобы на продавцов ВБ (04.12.2026): данные правообладателя для претензии и журнал сроков по продавцам.
   wbClaimProfile: path.join(DIR, 'wb-claim-profile.json'),
   wbClaims: path.join(DIR, 'wb-claims.json'),
+  wbSources: path.join(DIR, 'wb-sources.json'), // подобранные исходники к находкам ВБ (04.12.2026)
   aiKeys: path.join(DIR, 'ai-keys.json'), // ключи ИИ по провайдерам { deepseek: { key, folder, at }, … }; наружу — только последние 4 знака
 };
 

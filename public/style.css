@@ -290,3 +290,13 @@ details.fold.danger .s-title { color: var(--red); }
 #claims .chip { display: inline-flex; gap: 8px; align-items: center; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 99px; font-size: 14px; background: #fff; }
 #claims .btn.small { padding: 5px 10px; font-size: 13px; margin: 0 4px 4px 0; }
 #claims a.btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+
+/* Исходники к копиям (04.12.2026) */
+#cl-src h4 { margin: 14px 0 6px; }
+.src-tbl td { vertical-align: top; }
+.src-img { display: block; width: 96px; height: 96px; object-fit: contain; background: #fff; border: 1px solid #ddd; border-radius: 4px; margin: 4px 0; }
+.src-alts ul { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+.src-alts li { display: flex; gap: 8px; align-items: center; }
+.src-alts li .src-img { width: 64px; height: 64px; }
+.src-tbl { table-layout: fixed; width: 100%; }
+.src-tbl th:first-child { width: 130px; } .src-tbl th:last-child { width: 380px; }

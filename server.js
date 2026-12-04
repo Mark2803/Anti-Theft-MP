@@ -18,6 +18,7 @@ import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
 import { normalizeProfile, profileGaps, claimGroups, markClaim, claimRows, claimStats, statsCsv, recheckTargets } from './src/common/wb-claims.js';
+import { mergeMatches, chooseSource, pickSource } from './src/common/sources.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
@@ -497,7 +498,8 @@ const server = http.createServer(async (req, res) => {
           const own = await ownSkuList();
           const all = Object.values(await readJson(FILES.suspects, {})).filter((x) => x.mp === 'wb' || /^wb/.test(String(x.sku)));
           const { kept } = excludeOwn(all, 'wb', mergeOwn(own.list, localOwn(settings, await readJson(FILES.originals, {}))));
-          return claimGroups(kept);
+          const src = await readJson(FILES.wbSources, {});
+          return claimGroups(kept, new Set(), (sku) => pickSource(src[sku]));
         };
         if (p === '/api/ozon/wb-claims' && req.method === 'GET') {
           const profile = normalizeProfile(await readJson(FILES.wbClaimProfile, {}));
@@ -509,6 +511,34 @@ const server = http.createServer(async (req, res) => {
             stats: claimStats(log, await readJson(FILES.suspects, {})),
             ready: groups.map((g) => ({ key: g.key, id: g.id, name: g.name, count: g.items.length })), noSeller,
           });
+        }
+        // Исходники (04.12.2026): что робот подобрал к каждой копии и что выбрал Марк — для просмотра в блоке жалоб.
+        if (p === '/api/ozon/wb-claims/sources' && req.method === 'GET') {
+          const { groups } = await readyGroups();
+          const src = await readJson(FILES.wbSources, {});
+          return send(res, 200, {
+            sellers: groups.map((g) => ({
+              key: g.key, name: g.name,
+              items: g.items.map((x) => ({ sku: x.sku, nm: x.nm, url: x.url, title: x.title, theirs: x.theirs, photo: x.photo, source: x.source, top: src[x.sku]?.top || [], confirmed: Boolean(src[x.sku]?.confirmed), at: src[x.sku]?.at || '' })),
+            })),
+          });
+        }
+        // Робот на ПК присылает подбор: { matches: { [sku]: { theirs, top: [{ rel, score, date, camera, kind, mtime }] } } }.
+        if (p === '/api/ozon/wb-claims/sources' && req.method === 'POST') {
+          const b = await readBody(req);
+          const matches = Object.fromEntries(Object.entries(b.matches || {}).filter(([k]) => /^wb\d{5,12}$/.test(k)).slice(0, 5000));
+          const st = await update(FILES.wbSources, {}, (cur) => mergeMatches(cur, matches));
+          return send(res, 200, { ok: true, count: Object.keys(matches).length, total: Object.keys(st).length });
+        }
+        // Выбор Марка: { sku, rel } — этот файл; { sku, none: true } — без исходника; { sku, confirm: true } — подтвердить
+        // подбор робота; { sku } — вернуть подбор робота.
+        if (p === '/api/ozon/wb-claims/source' && req.method === 'POST') {
+          const b = await readBody(req);
+          const sku = String(b.sku || '');
+          if (!/^wb\d{5,12}$/.test(sku)) return fail(res, 400, 'BAD', 'Не указана находка ВБ');
+          const rel = String(b.rel || '').trim().slice(0, 500);
+          const st = await update(FILES.wbSources, {}, (cur) => chooseSource(cur, sku, { rel, none: Boolean(b.none), confirm: Boolean(b.confirm) }));
+          return send(res, 200, { ok: true, source: pickSource(st[sku]), rec: st[sku] });
         }
         if (p === '/api/ozon/wb-claims/batch' && req.method === 'GET') {
           const { groups, noSeller } = await readyGroups();

@@ -127,6 +127,19 @@
     <p id="cl-msg" class="note" hidden></p>
     <p id="cl-nopc" class="hint">Документы и заполнение формы — в окне «Антивор» на компьютере (ярлык на рабочем столе). Здесь — данные для претензии и журнал сроков.</p>
     <div id="cl-rows" class="runs"></div>
+    <details class="fold" id="cl-src-box">
+      <summary><span class="s-title">Исходники к копиям</span><span class="s-sub" id="cl-src-sub"></span></summary>
+      <p class="hint">Робот просматривает папку исходников (с подпапками) и к каждой копии подбирает 3 самых похожих файла той же нейросетью, что ищет копии.
+        Лучший (от 60 %) идёт в папку продавца («исходники») и в «Доказательства» с датой создания файла. Проверьте: «Подтвердить», выбрать другой из тройки,
+        указать свой файл или «Без исходника». Читаются JPG, PNG, WEBP и PSD (сохранённые с «Максимальной совместимостью»); макеты Figma, AI, CDR, TIFF —
+        экспортируйте в JPG/PNG в ту же папку.</p>
+      <div class="btns">
+        <button id="cl-src-run" class="ghost" type="button" hidden>Подобрать исходники заново</button>
+        <button id="cl-src-stop" class="red" type="button" hidden>Остановить</button>
+        <button id="cl-src-errors" class="ghost" type="button" hidden>Какие файлы не прочитались</button>
+      </div>
+      <div id="cl-src"></div>
+    </details>
     <details class="fold" id="cl-stats-box">
       <summary><span class="s-title">Статистика жалоб</span><span class="s-sub" id="cl-stats-sub"></span></summary>
       <div class="btns">
@@ -166,6 +179,12 @@
           <label>Приложения (по одному в строке)<textarea name="attachments" rows="3"></textarea></label>
           <p class="hint">Подпись робот не ставит: ВБ не принимает электронную подпись («сервис пока не может распознать»), нужна подпись ручкой на распечатке.
             Документы на права и выписку ЕГРИП положите один раз в папки «Документы на права» и «Полномочия» внутри папки жалоб — робот прикрепит их ко всем жалобам.</p>
+        </fieldset>
+        <fieldset class="group">
+          <legend>Исходники</legend>
+          <label>Папка исходников на компьютере (со всеми подпапками)<input name="sourcesDir" placeholder="G:\Мой диск\Чайный Мастер\Фирменый стиль"></label>
+          <p class="hint">Первый просмотр папки на Google Диске может занять время: файлы «только в облаке» Диск скачивает. Дальше робот читает только новые и изменённые файлы.
+            Чтобы не подбирать исходники совсем — впишите «-».</p>
         </fieldset>
         <div class="save-bar"><button type="submit" class="blue">Сохранить данные для претензии</button></div>
       </form>

@@ -15,6 +15,7 @@ import { setSchedule, removeSchedule, scheduleInfo, POWERSHELL } from './schedul
 import { scanRunning } from '../src/ozon/files.js';
 import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
+import { runSources, thumbPath, sourceErrors, sourceFull } from './sources.js';
 import { prepareClaims, ClaimFiller, claimsRoot, openFolder, openClaimsFolder, claimsZip, recheckKnown } from './wb-claims.js';
 
 const PORT = 3421;
@@ -158,11 +159,25 @@ const filler = new ClaimFiller({
   log: (m) => console.log(m),
 });
 const recheck = { running: false, text: '', stop: false };
-function claimsStatus() { return { ...claims, fill: filler.status(), recheck: { ...recheck }, root: claimsRoot(loadConfig()) }; }
+// Исходники (04.12.2026): указатель папки исходников и подбор файла к каждой копии.
+const sources = { busy: false, phase: '', done: 0, total: 0, text: '', stop: false };
+function claimsStatus() { return { ...claims, fill: filler.status(), recheck: { ...recheck }, sources: { ...sources }, root: claimsRoot(loadConfig()) }; }
+function startSources(cfg) {
+  if (sources.busy || claims.busy) return false;
+  Object.assign(sources, { busy: true, stop: false, phase: '', done: 0, total: 0, text: 'Читаю папку исходников…' });
+  const call = (q, m, b) => serverCall(cfg, q, m, b);
+  call('/api/ozon/wb-claims/batch')
+    .then((b) => runSources({ call, chromePath: cfg.browser, profile: b.profile, state: sources, log: (m) => console.log(m) }))
+    .then((r) => { sources.text = r.text; })
+    .catch((e) => { sources.text = `Не получилось: ${e.message}`; })
+    .finally(() => { Object.assign(sources, { busy: false, phase: '' }); });
+  return true;
+}
 function startPrepare(cfg, only = '', why = '') {
-  if (claims.busy) return false;
+  if (claims.busy || sources.busy) return false;
   Object.assign(claims, { busy: true, text: why || 'Готовлю документы…', dir: '' });
-  prepareClaims({ call: (q, m, b) => serverCall(cfg, q, m, b), chromePath: cfg.browser, cfg, only, log: (m) => { claims.text = m; console.log(m); } })
+  Object.assign(sources, { stop: false, done: 0, total: 0 });
+  prepareClaims({ call: (q, m, b) => serverCall(cfg, q, m, b), chromePath: cfg.browser, cfg, only, sources, log: (m) => { claims.text = m; console.log(m); } })
     .then((r) => { Object.assign(claims, { text: r.text, dir: r.dir || '' }); })
     .catch((e) => { claims.text = `Не получилось: ${e.message}`; })
     .finally(() => { claims.busy = false; });
@@ -324,6 +339,29 @@ const server = http.createServer(async (req, res) => {
         filler.chromePath = cfg.browser;
         filler.fill({ entry, profile: st.profile, root: claimsRoot(cfg) }).catch(() => {});
         return send(res, 200, claimsStatus());
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    // Исходники: подобрать заново (указатель папки + подбор), остановить, миниатюра, показать файл в Проводнике.
+    if (p === '/api/pc/wb/sources/run' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      if (b.stop) { sources.stop = true; return send(res, 200, claimsStatus()); }
+      if (!startSources(cfg)) return send(res, 409, { error: 'Уже идёт подбор исходников или подготовка документов' });
+      return send(res, 200, claimsStatus());
+    }
+    if (p === '/api/pc/wb/sources/thumb' && req.method === 'GET') {
+      const f = thumbPath(url.searchParams.get('rel') || '');
+      if (!existsSync(f)) return send(res, 404, 'нет миниатюры', 'text/plain; charset=utf-8');
+      return send(res, 200, readFileSync(f), 'image/jpeg', { 'Cache-Control': 'max-age=3600' });
+    }
+    if (p === '/api/pc/wb/sources/errors' && req.method === 'GET') return send(res, 200, { files: sourceErrors() });
+    if (p === '/api/pc/wb/sources/show' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      try {
+        const st = await serverCall(cfg, '/api/ozon/wb-claims');
+        const full = sourceFull(String(b.rel || ''), st.profile?.sourcesDir);
+        if (!full || !existsSync(full)) return send(res, 404, { error: `Файла нет: ${full}` });
+        if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [`/select,${full}`], { stdio: 'ignore', detached: true }).unref();
+        return send(res, 200, { ok: true });
       } catch (e) { return send(res, 400, { error: e.message }); }
     }
     if (p === '/api/pc/wb/claims/open' && req.method === 'POST') {

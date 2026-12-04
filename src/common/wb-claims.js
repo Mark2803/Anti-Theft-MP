@@ -13,6 +13,8 @@
 // приложения с доказательствами (HTML → PDF делает приложение на компьютере), журнал сроков.
 // Подпись робот НЕ ставит (ни картинку, ни факсимиле) и кнопку «Отправить» на ВБ НЕ нажимает.
 
+import { SOURCES_DEFAULT_DIR, baseName } from './sources.js';
+
 // Срок ответа продавца, календарных дней.
 export const CLAIM_DAYS = 10;
 
@@ -32,9 +34,11 @@ export const DEFAULT_PROFILE = {
   violation: 'размещении в карточках товаров продавца фотографий и инфографики, исключительное право на которые принадлежит правообладателю, без его согласия',
   demand: 'в течение 10 календарных дней удалить из карточек товаров с указанными артикулами фотографии и инфографику правообладателя и прекратить их использование',
   attachments: 'Документ, подтверждающий исключительное право правообладателя\nФиксация нарушения: фото из карточек продавца рядом с оригиналами, ссылки на карточки\nВыписка из ЕГРИП / ЕГРЮЛ',
+  // Папка исходников на компьютере Марка (04.12.2026): робот сам подбирает файл-исходник к каждой копии.
+  sourcesDir: SOURCES_DEFAULT_DIR,
 };
 
-const LIMITS = { holder: 200, inn: 12, ogrn: 15, address: 300, phone: 30, email: 120, signer: 120, position: 120, object: 300, rightDoc: 600, violation: 800, demand: 800, attachments: 1500 };
+const LIMITS = { holder: 200, inn: 12, ogrn: 15, address: 300, phone: 30, email: 120, signer: 120, position: 120, object: 300, rightDoc: 600, violation: 800, demand: 800, attachments: 1500, sourcesDir: 500 };
 
 export function normalizeProfile(input = {}) {
   const d = DEFAULT_PROFILE;
@@ -67,7 +71,8 @@ const nmOf = (s) => String(s?.nm ?? String(s?.sku ?? '').replace(/^wb/, '')).tri
 // Кого включать в жалобы: только находки ВБ, которые Марк подтвердил «Проверкой глазами» (статус «Копия, жалобы нет»),
 // карточка ещё есть, не в архиве. После «Подано» находки получают статус «Жалоба подана» и сюда больше не попадают.
 // skip — множество артикулов, которые убрать (свои). Группы — по продавцу, больше копий — выше.
-export function claimGroups(suspects, skip = new Set()) {
+// sourceOf(sku) — исходник, подобранный к находке (pickSource из sources.js), если есть.
+export function claimGroups(suspects, skip = new Set(), sourceOf = () => null) {
   const map = new Map();
   const noSeller = [];
   for (const s of Object.values(suspects || {})) {
@@ -94,6 +99,7 @@ export function claimGroups(suspects, skip = new Set()) {
       originalTitle: s.originalTitle || '',
       photo: Number(s.photoPercent) || 0,
       foundAt: s.foundAt || '',
+      source: sourceOf(String(s.sku)) || null,
     });
   }
   const groups = [...map.values()].sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name, 'ru'));
@@ -151,6 +157,8 @@ ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .ev th, .ev td { border: 1px solid #555; padding: 1.5mm; vertical-align: top; text-align: left; }
 .ev tr { page-break-inside: avoid; }
 .ev img { width: 38mm; height: 50mm; object-fit: cover; display: block; background: #eee; }
+/* с колонкой «Исходник» — уже */
+.ev.src col.a { width: 40mm; } .ev.src col.p { width: 34mm; } .ev.src img { width: 31mm; height: 42mm; object-fit: contain; background: #fff; }
 .ev .u { word-break: break-all; font-size: 8.5pt; }
 .small { font-size: 9.5pt; color: #333; }
 `;
@@ -196,18 +204,27 @@ export function claimBody(g, p, day) {
 
 // Приложение «фиксация нарушения»: каждая копия — ссылка, их фото рядом с нашим оригиналом, совпадение.
 export function evidenceBody(g, p, day) {
+  // Колонка «Исходник» — если к копиям подобраны файлы из папки исходников правообладателя.
+  const withSrc = g.items.some((x) => x.source);
+  const srcCell = (x) => {
+    const s = x.source;
+    if (!s) return '<td>—</td>';
+    const meta = [s.date ? `создан ${esc(ru(s.date.slice(0, 10)))}${s.date.length > 10 ? ` ${esc(s.date.slice(11))}` : ''}` : '', s.camera ? esc(s.camera) : ''].filter(Boolean).join(', ');
+    return `<td>${s.img ? `<img src="${esc(s.img)}" alt="">` : ''}<span class="small">файл «${esc(baseName(s.rel))}»${meta ? `<br>${meta}` : ''}</span></td>`;
+  };
   const rows = g.items.map((x, i) => `<tr>
     <td>${i + 1}</td>
     <td><b>${esc(x.nm)}</b><br><span class="u">${esc(x.url)}</span>${x.title ? `<br><span class="small">${esc(x.title.slice(0, 140))}</span>` : ''}${x.foundAt ? `<br><span class="small">обнаружено ${esc(ru(x.foundAt))}</span>` : ''}</td>
     <td>${x.theirs ? `<img src="${esc(x.theirs)}" alt="">` : '—'}<span class="small">в карточке продавца</span></td>
     <td>${x.mine ? `<img src="${esc(x.mine)}" alt="">` : x.mineLabel ? `<span class="small">${esc(x.mineLabel)}</span>` : '—'}<span class="small">оригинал правообладателя${x.originalSku ? ` (${esc(x.originalSku)})` : ''}</span></td>
-    <td>${x.photo ? `${x.photo} %` : ''}</td>
+    ${withSrc ? srcCell(x) : ''}
+    <td>${x.photo ? `${x.photo} %` : ''}${x.source?.score ? `<br><span class="small">исходник ${x.source.score} %</span>` : ''}</td>
   </tr>`).join('');
   return `<section class="doc">
   <h3>Приложение к претензии: фиксация нарушения</h3>
   <p class="small">Продавец: <b>${esc(g.name)}</b>${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
-  Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя. Последняя колонка — сходство изображений (нейросеть SSCD).</p>
-  <table class="ev"><colgroup><col class="n"><col class="a"><col class="p"><col class="p"><col class="s"></colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th><th>Сходство</th></tr></thead><tbody>${rows}</tbody></table>
+  Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя${withSrc ? ' и исходный файл из архива правообладателя (дата создания — по данным файла)' : ''}. Последняя колонка — сходство изображений (нейросеть SSCD).</p>
+  <table class="ev${withSrc ? ' src' : ''}"><colgroup><col class="n"><col class="a"><col class="p"><col class="p">${withSrc ? '<col class="p">' : ''}<col class="s"></colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th>${withSrc ? '<th>Исходник</th>' : ''}<th>Сходство</th></tr></thead><tbody>${rows}</tbody></table>
 </section>`;
 }
 

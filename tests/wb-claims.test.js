@@ -147,3 +147,17 @@ test('архив ZIP: читается стандартным распаковщ
     assert.match(out, /привет/);
   } catch (e) { if (e.code === 'ENOENT') return; throw e; } // нет python — проверили только заголовок
 });
+
+test('доказательства: колонка «Исходник» с файлом, датой и сходством', () => {
+  const { groups } = claimGroups({ a: wb(123456), b: wb(234567) }, new Set(), (sku) => (sku === 'wb123456' ? { rel: 'Пуэр\\Обложки\\обложка.psd', score: 88, date: '2023-11-02 09:15', camera: 'Canon EOS R6', img: 'data:image/jpeg;base64,AAA' } : null));
+  const html = evidenceBody(groups[0], normalizeProfile({ holder: 'ИП Тест' }), '2026-12-04');
+  assert.match(html, /<th>Исходник<\/th>/);
+  assert.match(html, /файл «обложка\.psd»/);
+  assert.match(html, /создан 02\.11\.2023 09:15, Canon EOS R6/);
+  assert.match(html, /исходник 88 %/);
+  assert.match(html, /class="ev src"/);
+  // Без исходников — прежняя таблица.
+  const plain = evidenceBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-04');
+  assert.doesNotMatch(plain, /Исходник/);
+  assert.equal(normalizeProfile({}).sourcesDir, 'G:\\Мой диск\\Чайный Мастер\\Фирменый стиль');
+});

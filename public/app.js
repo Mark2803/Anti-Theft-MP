@@ -461,6 +461,69 @@ async function loadClaims() {
       ${r.status === 'closed' ? btn('reopen', r.key, 'Открыть снова') : ''}</td></tr>`).join('')}</tbody></table>` : '';
   $('#cl-nopc').hidden = PC;
   $('#cl-prepare').hidden = !PC;
+  $('#cl-src-run').hidden = !PC; $('#cl-src-errors').hidden = !PC;
+  if ($('#cl-src-box').open) await loadSources();
+  else $('#cl-src-sub').textContent = claims.ready.length ? 'откройте, чтобы проверить подбор' : '';
+}
+// Исходники к копиям (04.12.2026): что подобрал робот, выбор Марка.
+let srcData = null;
+async function loadSources() {
+  srcData = await api('ozon/wb-claims/sources');
+  const items = srcData.sellers.flatMap((g) => g.items);
+  const withSrc = items.filter((x) => x.source).length;
+  const unchecked = items.filter((x) => x.source && !x.source.confirmed).length;
+  const never = items.filter((x) => !x.at).length;
+  $('#cl-src-sub').textContent = items.length ? `С исходником ${withSrc} из ${items.length}${unchecked ? `, не проверено вами ${unchecked}` : ''}${never ? `, ещё не подбирали ${never}` : ''}` : 'Нет копий, готовых к жалобе';
+  const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
+  const name = (rel) => String(rel || '').split(/[\\/]/).pop();
+  const pic = (rel) => (PC && rel ? `<img class="src-img" loading="lazy" src="${pcUrl('wb/sources/thumb', { rel })}" alt="" onerror="this.remove()">` : '');
+  const b = (act, sku, t, extra = '', cls = 'ghost') => `<button class="${cls} small" type="button" data-src="${act}" data-sku="${esc(sku)}" ${extra}>${t}</button>`;
+  const row = (x) => {
+    const s = x.source;
+    const state = !x.at ? 'ещё не подбирали' : s?.confirmed ? (s.manual ? 'выбран вами' : 'подтверждён') : s ? 'подобрал робот — проверьте' : x.confirmed ? 'без исходника (ваш выбор)' : 'похожего нет (меньше 60 %)';
+    const alts = (x.top || []).filter((t) => t.rel !== s?.rel).map((t) => `<li>${pic(t.rel)}<span>${esc(name(t.rel))} — <b>${t.score} %</b>${t.date ? `, ${esc(t.date)}` : ''}</span> ${b('pick', x.sku, 'Взять этот', `data-rel="${esc(t.rel)}"`)}</li>`).join('');
+    return `<tr>
+      <td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.nm)}</a>${x.theirs ? `<br><img class="src-img" loading="lazy" src="${esc(x.theirs)}" alt="">` : ''}</td>
+      <td>${s ? `${pic(s.rel)}<b>${esc(name(s.rel))}</b>${s.score ? ` — ${s.score} %` : ''}<br><span class="hint">${esc(s.rel)}${s.date ? `<br>создан ${esc(s.date)}` : ''}${s.camera ? `, ${esc(s.camera)}` : ''}</span>` : '<span class="hint">—</span>'}
+        <br><span class="tag">${esc(state)}</span>${alts ? `<details class="src-alts"><summary>Другие варианты</summary><ul>${alts}</ul></details>` : ''}</td>
+      <td>${s && !s.confirmed ? b('confirm', x.sku, 'Подтвердить', '', 'blue') : ''}${b('manual', x.sku, 'Другой файл…')}${s || !x.confirmed ? b('none', x.sku, 'Без исходника') : ''}${x.confirmed ? b('reset', x.sku, 'Вернуть подбор робота') : ''}${PC && s ? b('show', x.sku, 'Показать в папке', `data-rel="${esc(s.rel)}"`) : ''}</td></tr>`;
+  };
+  $('#cl-src').innerHTML = srcData.sellers.map((g) => `<h4>${esc(g.name)} — ${g.items.length} арт.</h4><table class="tbl src-tbl"><thead><tr><th>Копия</th><th>Исходник</th><th></th></tr></thead><tbody>${g.items.map(row).join('')}</tbody></table>`).join('')
+    || '<p class="hint">Копий, готовых к жалобе, нет.</p>';
+}
+$('#cl-src-box').addEventListener('toggle', (e) => { if (e.currentTarget.open) loadSources().catch((err) => toast(err.message)); });
+$('#cl-src').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-src]'); if (!b) return;
+  const sku = b.dataset.sku; const act = b.dataset.src;
+  try {
+    if (act === 'show') { await api('pc/wb/sources/show', { method: 'POST', body: JSON.stringify({ rel: b.dataset.rel }) }); return; }
+    let body = { sku };
+    if (act === 'confirm') body.confirm = true;
+    else if (act === 'pick') body.rel = b.dataset.rel;
+    else if (act === 'none') body.none = true;
+    else if (act === 'manual') {
+      const rel = prompt('Путь к файлу-исходнику: полный (G:\\…\\файл.jpg) или от папки исходников (Подпапка\\файл.psd):', '');
+      if (!rel || !rel.trim()) return;
+      body.rel = rel.trim().replace(/^"|"$/g, '');
+    }
+    await api('ozon/wb-claims/source', { method: 'POST', body: JSON.stringify(body) });
+    await loadSources();
+    toast('Сохранено. В документы попадёт при следующей подготовке («Подготовить документы»).');
+  } catch (err) { toast(err.message); }
+});
+if (PC) {
+  $('#cl-src-run').addEventListener('click', async () => {
+    try { await api('pc/wb/sources/run', { method: 'POST', body: '{}' }); toast('Читаю папку исходников и подбираю файлы к копиям. Первый раз может занять долго.', 6000); claimsWatch(); } catch (err) { toast(err.message); }
+  });
+  $('#cl-src-stop').addEventListener('click', () => api('pc/wb/sources/run', { method: 'POST', body: JSON.stringify({ stop: true }) }).catch(() => {}));
+  $('#cl-src-errors').addEventListener('click', async () => {
+    try {
+      const r = await api('pc/wb/sources/errors');
+      const m = $('#cl-msg');
+      m.hidden = false; m.style.whiteSpace = 'pre-line';
+      m.textContent = r.files.length ? `Не прочитались (${r.files.length}):\n${r.files.map((f) => `${f.rel} — ${f.err}`).join('\n')}` : 'Все файлы папки исходников прочитаны.';
+    } catch (err) { toast(err.message); }
+  });
 }
 // «Открыть папку жалоб» — и на сайте: ссылка antivor://claims открывает папку через приложение на компьютере.
 $('#cl-open').addEventListener('click', () => {
@@ -515,10 +578,13 @@ function claimsWatch() {
     try {
       const s = await api('pc/wb/claims/status');
       const m = $('#cl-msg');
-      const t = s.busy ? s.text : s.fill?.running ? `Форма ВБ: ${s.fill.step}` : s.recheck?.running ? s.recheck.text : [s.text, s.fill?.step ? `Форма ВБ: ${s.fill.step}` : '', s.fill?.error ? `Ошибка: ${s.fill.error}` : '', s.recheck?.text || ''].filter(Boolean).join('\n');
+      const src = s.sources || {};
+      const srcLine = src.phase ? `${src.text}${src.total ? ` (${Math.round((100 * src.done) / src.total)} %)` : ''}` : '';
+      const t = s.busy ? [s.text, srcLine].filter(Boolean).join('\n') : src.busy ? srcLine || src.text : s.fill?.running ? `Форма ВБ: ${s.fill.step}` : s.recheck?.running ? s.recheck.text : [s.text, src.text, s.fill?.step ? `Форма ВБ: ${s.fill.step}` : '', s.fill?.error ? `Ошибка: ${s.fill.error}` : '', s.recheck?.text || ''].filter(Boolean).join('\n');
       m.hidden = !t; m.textContent = t; m.style.whiteSpace = 'pre-line';
       $('#cl-recheck-stop').hidden = !s.recheck?.running;
-      if (!s.busy && !s.fill?.running && !s.recheck?.running) { clearInterval(clTimer); clTimer = null; await loadClaims(); await load(); }
+      $('#cl-src-stop').hidden = !(src.busy || (s.busy && src.phase));
+      if (!s.busy && !src.busy && !s.fill?.running && !s.recheck?.running) { clearInterval(clTimer); clTimer = null; await loadClaims(); await load(); }
     } catch { /* нет связи */ }
   }, 2000);
 }
