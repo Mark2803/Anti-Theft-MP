@@ -176,9 +176,19 @@ function startSources(cfg) {
   const call = (q, m, b) => serverCall(cfg, q, m, b);
   call('/api/ozon/wb-claims/batch')
     .then((b) => runSources({ call, chromePath: cfg.browser, profile: b.profile, state: sources, log: (m) => console.log(m) }))
-    .then((r) => { sources.text = r.text; })
-    .catch((e) => { sources.text = `Не получилось: ${e.message}`; })
-    .finally(() => { Object.assign(sources, { busy: false, phase: '' }); });
+    .then((r) => { sources.text = r.text; return r; })
+    .catch((e) => { sources.text = `Не получилось: ${e.message}`; return null; })
+    .then(async (r) => {
+      Object.assign(sources, { busy: false, phase: '' });
+      // Исходники подобраны — документы продавцов, которые уже готовили, переделываются сами: в них появятся
+      // колонка «Исходник» и «права-исходники.pdf» (05.12.2026, Марк: «документы на права так и не сформировались»).
+      if (!r?.ok) return;
+      try {
+        const st = await call('/api/ozon/wb-claims');
+        const keys = st.rows.filter((x) => (x.status === 'prepared' || x.status === 'filled') && st.ready.some((g) => g.key === x.key)).map((x) => x.key);
+        if (keys.length) startPrepare(cfg, keys, `Исходники подобраны — обновляю документы (${keys.length} продавцов)…`);
+      } catch { /* нет связи — документы можно подготовить кнопкой */ }
+    });
   return true;
 }
 function startPrepare(cfg, only = '', why = '') {

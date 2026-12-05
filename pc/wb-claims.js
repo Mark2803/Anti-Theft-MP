@@ -12,7 +12,8 @@
 //    прикрепляет файлы и ОСТАНАВЛИВАЕТСЯ: галочку согласия и «Отправить» нажимает Марк. Если Марк отправил в этом
 //    окне — робот сам ставит «Подано» (отсчёт 10 дней); иначе Марк нажимает «Подано» на странице.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync, openSync, readSync, closeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -22,7 +23,7 @@ import { zipStore } from '../src/common/zip.js';
 import { runSources, thumbPath, sourceFull } from './sources.js';
 import { baseName } from '../src/common/sources.js';
 import {
-  claimBody, evidenceBody, htmlPage, wordDoc, readmeText, folderName, profileGaps, docSlot, WB_FORM,
+  claimBody, evidenceBody, rightsBody, htmlPage, wordDoc, readmeText, folderName, profileGaps, docSlot, WB_FORM,
 } from '../src/common/wb-claims.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -84,8 +85,9 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
     } catch (e) { srcNote.push(`Исходники не подобраны: ${e.message}`); } finally { sources.phase = ''; }
   }
   const { profile, day, noSeller } = batch;
-  const groups = only ? batch.groups.filter((g) => g.key === only) : batch.groups;
-  if (only && !groups.length) return { ok: false, text: 'Этого продавца нет среди готовых к жалобе (нет подтверждённых копий).' };
+  const want = [].concat(only || []);
+  const groups = want.length ? batch.groups.filter((g) => want.includes(g.key)) : batch.groups;
+  if (want.length && !groups.length) return { ok: false, text: 'Этого продавца нет среди готовых к жалобе (нет подтверждённых копий).' };
   if (!groups.length) {
     return { ok: false, text: 'Нет продавцов для жалоб: в жалобы идут находки ВБ со статусом «Копия, жалобы нет» (после «Проверки глазами»).' };
   }
@@ -98,6 +100,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
   const browser = await pdfBrowser(chromePath);
   const all = [];
   const done = [];
+  let withRights = 0;
   try {
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i];
@@ -110,22 +113,41 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
       await toPdf(browser, htmlPage(`Претензия — ${g.name}`, claim), path.join(dir, 'претензия-для-подписи.pdf'));
       writeFileSync(path.join(dir, 'претензия.doc'), wordDoc(`Претензия — ${g.name}`, claim));
       await toPdf(browser, htmlPage(`Доказательства — ${g.name}`, evidenceBody(g, profile, day)), path.join(dir, 'доказательства.pdf'));
+      // Подтверждение права по исходникам — если к копиям подобраны исходные файлы.
+      const rights = rightsBody(g, profile, day);
+      if (rights) { await toPdf(browser, htmlPage(`Права — исходники — ${g.name}`, rights), path.join(dir, 'права-исходники.pdf')); withRights++; }
       writeFileSync(path.join(dir, 'артикулы.txt'), g.items.map((x) => x.nm).join('\r\n'));
       writeFileSync(path.join(dir, 'ПРОЧТИ.txt'), readmeText(g, profile, day));
       await call('/api/ozon/wb-claims/mark', 'POST', { key: g.key, action: 'prepared', id: g.id, name: g.name, nms: g.items.map((x) => x.nm), folder: dir });
       done.push(g.name);
     }
-    if (!only) await toPdf(browser, htmlPage('Все претензии для печати', all.join('')), path.join(dayDir, 'ВСЕ претензии для печати.pdf'));
+    if (!want.length) await toPdf(browser, htmlPage('Все претензии для печати', all.join('')), path.join(dayDir, 'ВСЕ претензии для печати.pdf'));
   } finally { await browser.close().catch(() => {}); }
   const warn = [];
   if (noSeller?.length) warn.push(`Без продавца (не вошли): ${noSeller.join(' ')}`);
   if (!filesIn(path.join(root, SHARED.rights)).length) warn.push(`Папка «${SHARED.rights}» пустая — положите туда договор/акт на фото.`);
   if (!filesIn(path.join(root, SHARED.authority)).length) warn.push(`Папка «${SHARED.authority}» пустая — положите выписку ЕГРИП.`);
-  return { ok: true, dir: dayDir, count: done.length, text: `Готово: ${done.length} продавцов. Папка: ${dayDir}${srcNote.length ? `\n${srcNote.join('\n')}` : ''}${warn.length ? `\n${warn.join('\n')}` : ''}` };
+  return { ok: true, dir: dayDir, count: done.length, text: `Готово: ${done.length} продавцов${withRights ? `, «права-исходники.pdf» — у ${withRights}` : ', исходников к копиям пока нет — «права-исходники.pdf» не сделан'}. Папка: ${dayDir}${srcNote.length ? `\n${srcNote.join('\n')}` : ''}${warn.length ? `\n${warn.join('\n')}` : ''}` };
 }
 
 // Подобранные исходники продавца: копия файла в папку «исходники» (для PSD — ещё превью JPG) и миниатюра для «Доказательств».
 const COPY_MAX = 60e6;
+// SHA-256 файла (по частям — PSD бывают по гигабайту); одинаковые файлы не пересчитываем.
+const shaCache = new Map();
+function sha256File(full, st) {
+  const k = `${full}|${st.size}|${st.mtimeMs}`;
+  if (shaCache.has(k)) return shaCache.get(k);
+  const h = createHash('sha256');
+  const fd = openSync(full, 'r');
+  try {
+    const buf = Buffer.alloc(4 << 20);
+    let n;
+    while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n));
+  } finally { closeSync(fd); }
+  const v = h.digest('hex');
+  shaCache.set(k, v);
+  return v;
+}
 function attachSources(g, dir, srcDir) {
   const used = new Set();
   for (const x of g.items) {
@@ -134,6 +156,11 @@ function attachSources(g, dir, srcDir) {
     const thumb = thumbPath(x.source.rel);
     if (existsSync(thumb)) x.source.img = `data:image/jpeg;base64,${readFileSync(thumb).toString('base64')}`;
     else if (/\.(jpe?g|png)$/i.test(full) && existsSync(full) && statSync(full).size < 8e6) x.source.img = `data:image/${/png$/i.test(full) ? 'png' : 'jpeg'};base64,${readFileSync(full).toString('base64')}`;
+    // Сведения о файле для «права-исходники.pdf»: размер, дата изменения, SHA-256.
+    try {
+      const st = statSync(full);
+      Object.assign(x.source, { size: st.size, modified: new Date(st.mtimeMs).toISOString(), sha256: sha256File(full, st) });
+    } catch { /* файла нет — останутся имя и дата из указателя */ }
     if (used.has(full)) continue;
     used.add(full);
     const out = path.join(dir, 'исходники');
@@ -357,7 +384,7 @@ export class ClaimFiller {
         claim: entry.folder ? signedScan(entry.folder) : '',
         evidence: entry.folder && existsSync(path.join(entry.folder, 'доказательства.pdf')) ? path.join(entry.folder, 'доказательства.pdf') : '',
         // Документы на права + исходники этого продавца (JPG/PNG/PDF из папки «исходники», до 10 МБ).
-        rights: [...filesIn(path.join(root, SHARED.rights)), ...(entry.folder ? filesIn(path.join(entry.folder, 'исходники')).filter((f) => statSync(f).size <= 10e6) : [])],
+        rights: [...filesIn(path.join(root, SHARED.rights)), ...(entry.folder && existsSync(path.join(entry.folder, 'права-исходники.pdf')) ? [path.join(entry.folder, 'права-исходники.pdf')] : []), ...(entry.folder ? filesIn(path.join(entry.folder, 'исходники')).filter((f) => statSync(f).size <= 10e6) : [])],
         authority: filesIn(path.join(root, SHARED.authority)),
       };
       await this.ensureBrowser();

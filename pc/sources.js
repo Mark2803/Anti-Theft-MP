@@ -161,7 +161,8 @@ export function indexEntries(idx) {
 // Подбор исходников к копиям продавцов, готовых к жалобе. only — ключ продавца.
 export async function matchSources({ call, dec, net, idx, state = {}, log = () => {}, only = '' }) {
   const batch = await call('/api/ozon/wb-claims/batch');
-  const items = (only ? batch.groups.filter((g) => g.key === only) : batch.groups).flatMap((g) => g.items).filter((x) => x.theirs);
+  const want = [].concat(only || []);
+  const items = (want.length ? batch.groups.filter((g) => want.includes(g.key)) : batch.groups).flatMap((g) => g.items).filter((x) => x.theirs);
   const entries = indexEntries(idx);
   if (!entries.length) return { count: 0, text: 'в папке исходников нет прочитанных картинок' };
   const copies = readJson(SOURCE_FILES.copies, {});

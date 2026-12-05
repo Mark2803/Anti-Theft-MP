@@ -158,7 +158,7 @@ ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .ev tr { page-break-inside: avoid; }
 .ev img { width: 38mm; height: 50mm; object-fit: cover; display: block; background: #eee; }
 /* с колонкой «Исходник» — уже */
-.ev.src col.a { width: 40mm; } .ev.src col.p { width: 34mm; } .ev.src img { width: 31mm; height: 42mm; object-fit: contain; background: #fff; }
+.ev.src col.a { width: 40mm; } .ev.rights col.a { width: 95mm; } .ev.src col.p { width: 34mm; } .ev.src img { width: 31mm; height: 42mm; object-fit: contain; background: #fff; }
 .ev .u { word-break: break-all; font-size: 8.5pt; }
 .small { font-size: 9.5pt; color: #333; }
 `;
@@ -225,6 +225,40 @@ export function evidenceBody(g, p, day) {
   <p class="small">Продавец: <b>${esc(g.name)}</b>${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
   Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя${withSrc ? ' и исходный файл из архива правообладателя (дата создания — по данным файла)' : ''}. Последняя колонка — сходство изображений (нейросеть SSCD).</p>
   <table class="ev${withSrc ? ' src' : ''}"><colgroup><col class="n"><col class="a"><col class="p"><col class="p">${withSrc ? '<col class="p">' : ''}<col class="s"></colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th>${withSrc ? '<th>Исходник</th>' : ''}<th>Сходство</th></tr></thead><tbody>${rows}</tbody></table>
+</section>`;
+}
+
+// Подтверждение права по исходникам (05.12.2026, Марк: «робот должен собрать доказательства моего исключительного права»):
+// к каждой копии — исходный файл из архива правообладателя: миниатюра, путь, дата создания по данным файла (EXIF/XMP),
+// дата изменения, размер и контрольная сумма SHA-256 (по ней можно доказать, что файл не меняли).
+// item.source: { rel, score, date, camera, img, size, modified, sha256 }. Пусто — если исходников нет.
+export function rightsBody(g, p, day) {
+  const items = g.items.filter((x) => x.source?.rel);
+  if (!items.length) return '';
+  const kb = (n) => (n ? `${Math.max(1, Math.round(n / 1024)).toLocaleString('ru-RU')} КБ` : '');
+  const rows = items.map((x, i) => {
+    const s = x.source;
+    return `<tr>
+    <td>${i + 1}</td>
+    <td><b>${esc(x.nm)}</b>${x.theirs ? `<img src="${esc(x.theirs)}" alt="">` : ''}<span class="small">фото в карточке продавца</span></td>
+    <td>${s.img ? `<img src="${esc(s.img)}" alt="">` : ''}<span class="small">исходный файл правообладателя</span></td>
+    <td class="small"><b>${esc(baseName(s.rel))}</b><br><span class="u">${esc(s.rel)}</span>
+      ${s.date ? `<br>создан (по данным файла): ${esc(ru(s.date.slice(0, 10)))}${s.date.length > 10 ? ` ${esc(s.date.slice(11))}` : ''}` : ''}
+      ${s.camera ? `<br>камера: ${esc(s.camera)}` : ''}
+      ${s.modified ? `<br>изменён: ${esc(ru(String(s.modified).slice(0, 10)))}` : ''}
+      ${s.size ? `<br>размер: ${esc(kb(s.size))}` : ''}
+      ${s.score ? `<br>сходство с фото продавца: ${s.score} %` : ''}
+      ${s.sha256 ? `<br><span class="u">SHA-256: ${esc(s.sha256)}</span>` : ''}</td>
+  </tr>`;
+  }).join('');
+  return `<section class="doc">
+  <h3>Подтверждение исключительного права: исходные файлы</h3>
+  <p class="small">Правообладатель: <b>${esc(p.holder || '—')}</b>. Продавец: ${esc(g.name)}${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Дата составления: ${esc(ru(day))}.
+  Изображения, размещённые продавцом, созданы правообладателем: ниже к каждому из них приложен исходный файл из архива правообладателя
+  (рабочие файлы дизайна и фотографии) с датой создания по данным самого файла. Исходные файлы в полном размере хранятся у правообладателя
+  и будут предоставлены по запросу; копии приложены к обращению.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
+  <table class="ev src rights"><colgroup><col class="n"><col class="p"><col class="p"><col class="a"></colgroup><thead><tr><th>№</th><th>Артикул, фото продавца</th><th>Исходник</th><th>Сведения о файле</th></tr></thead><tbody>${rows}</tbody></table>
+  <div class="end"><p>${esc(p.position || '')} ____________________ / ${esc(p.signer || '____________________')} /</p></div>
 </section>`;
 }
 

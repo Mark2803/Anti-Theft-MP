@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   claimGroups, claimBody, evidenceBody, markClaim, claimRows, addDays, normalizeProfile, profileGaps,
-  safeName, folderName, docSlot, claimKey, CLAIM_DAYS, WB_FORM, readmeText,
+  safeName, folderName, docSlot, claimKey, CLAIM_DAYS, WB_FORM, readmeText, rightsBody,
 } from '../src/common/wb-claims.js';
 
 const wb = (nm, extra = {}) => ({
@@ -160,4 +160,16 @@ test('доказательства: колонка «Исходник» с фа�
   const plain = evidenceBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-04');
   assert.doesNotMatch(plain, /Исходник/);
   assert.equal(normalizeProfile({}).sourcesDir, 'G:\\Мой диск\\Чайный Мастер\\Фирменый стиль');
+});
+
+test('права по исходникам: файл, дата создания, SHA-256; без исходников — пусто', () => {
+  const src = { rel: 'Пуэр\\обложка.psd', score: 88, date: '2023-11-02 09:15', size: 2_500_000, modified: '2024-01-10T10:00:00Z', sha256: 'ab'.repeat(32), img: 'data:image/jpeg;base64,AAA' };
+  const { groups } = claimGroups({ a: wb(123456), b: wb(234567) }, new Set(), (sku) => (sku === 'wb123456' ? src : null));
+  const html = rightsBody(groups[0], normalizeProfile({ holder: 'ИП Тест', signer: 'Тест Т.Т.', rightDoc: 'договор № 5' }), '2026-12-05');
+  assert.match(html, /Подтверждение исключительного права/);
+  assert.match(html, /создан \(по данным файла\): 02\.11\.2023 09:15/);
+  assert.match(html, /SHA-256: abab/);
+  assert.match(html, /договор № 5/);
+  assert.doesNotMatch(html, /234567/); // без исходника — не в этом документе
+  assert.equal(rightsBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-05'), '');
 });
