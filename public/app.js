@@ -498,9 +498,24 @@ async function loadSources() {
     return `<tr>
       <td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.nm)}</a>${x.theirs ? `<br><img class="src-img" loading="lazy" src="${esc(x.theirs)}" alt="">` : ''}</td>
       <td>${s ? `${pic(s.rel)}<b>${esc(name(s.rel))}</b>${s.score ? ` — ${s.score} %` : ''}<br><span class="hint">${esc(s.rel)}${s.date ? `<br>создан ${esc(s.date)}` : ''}${s.camera ? `, ${esc(s.camera)}` : ''}</span>` : '<span class="hint">—</span>'}
-        <br><span class="tag">${esc(state)}</span>${alts ? `<details class="src-alts"><summary>Другие варианты</summary><ul>${alts}</ul></details>` : ''}</td>
+        <br><span class="tag">${esc(state)}</span>${alts ? `<details class="src-alts"${s ? '' : ' open'}><summary>${s ? 'Другие варианты' : 'Самые похожие (выберите, если подходит)'}</summary><ul>${alts}</ul></details>` : ''}</td>
       <td>${s && !s.confirmed ? b('confirm', x.sku, 'Подтвердить', '', 'blue') : ''}${b('manual', x.sku, 'Другой файл…')}${s || !x.confirmed ? b('none', x.sku, 'Без исходника') : ''}${x.confirmed ? b('reset', x.sku, 'Вернуть подбор робота') : ''}${PC && s ? b('show', x.sku, 'Показать в папке', `data-rel="${esc(s.rel)}"`) : ''}</td></tr>`;
   };
+  // Итог последнего подбора на этом компьютере (06.12.2026, Марк: «сканировал, и ничего не произошло»).
+  if (PC) {
+    api('pc/wb/sources/last').then(({ last: l }) => {
+      const el = $('#cl-src-last');
+      if (!l) { el.hidden = false; el.textContent = 'Подбор исходников на этом компьютере ещё ни разу не доходил до конца. Нажмите «Подобрать исходники заново».'; return; }
+      const b = l.bands || {};
+      el.hidden = false; el.style.whiteSpace = 'pre-line';
+      el.textContent = [
+        `Последний подбор: ${dt(l.at)}. Папка: ${l.dir}`,
+        `Картинок в папке: ${l.files}, прочитано: ${l.indexed}${l.errors ? `, не прочитались: ${l.errors}` : ''}${l.cut ? ' (папка прочитана не до конца)' : ''}.`,
+        l.note ? `Подбор: ${l.note}.` : `Копий: ${l.copies}, подобрано: ${l.matched}${l.failed ? `, фото копии не скачалось: ${l.failed}` : ''}. Лучшее сходство: от 75 % — ${b['75+'] || 0}, 60–74 % — ${b['60–74'] || 0}, 40–59 % — ${b['40–59'] || 0}, ниже 40 % — ${b['<40'] || 0}.`,
+        !l.note && l.matched && !l.good ? 'От 60 % — ни одной: робот сам не подставил исходник. Посмотрите «Другие варианты» у копий ниже или выберите файл «Другой файл…».' : '',
+      ].filter(Boolean).join('\n');
+    }).catch(() => {});
+  }
   $('#cl-src').innerHTML = srcData.sellers.map((g) => `<h4>${esc(g.name)} — ${g.items.length} арт.</h4><table class="tbl src-tbl"><thead><tr><th>Копия</th><th>Исходник</th><th></th></tr></thead><tbody>${g.items.map(row).join('')}</tbody></table>`).join('')
     || '<p class="hint">Копий, готовых к жалобе, нет.</p>';
 }

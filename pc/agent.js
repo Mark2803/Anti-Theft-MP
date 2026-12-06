@@ -15,7 +15,7 @@ import { setSchedule, removeSchedule, scheduleInfo, POWERSHELL } from './schedul
 import { scanRunning } from '../src/ozon/files.js';
 import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
-import { runSources, thumbPath, sourceErrors, sourceFull } from './sources.js';
+import { runSources, thumbPath, sourceErrors, sourceFull, lastSources } from './sources.js';
 import { prepareClaims, ClaimFiller, claimsRoot, openFolder, openClaimsFolder, claimsZip, recheckKnown } from './wb-claims.js';
 
 const PORT = 3421;
@@ -376,6 +376,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, readFileSync(f), 'image/jpeg', { 'Cache-Control': 'max-age=3600' });
     }
     if (p === '/api/pc/wb/sources/errors' && req.method === 'GET') return send(res, 200, { files: sourceErrors() });
+    if (p === '/api/pc/wb/sources/last' && req.method === 'GET') return send(res, 200, { last: lastSources() });
     if (p === '/api/pc/wb/sources/show' && req.method === 'POST') {
       let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
       try {

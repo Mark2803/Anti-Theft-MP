@@ -10,6 +10,7 @@
 // Картинки JPG/PNG/WEBP разбирает Chrome без окна; PSD — сам робот (src/common/sources.js).
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync, readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
+import { readFile, open as openFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { HOME, PATHS } from './config.js';
@@ -18,6 +19,7 @@ import { SOURCE_EXT, SKIP_EXT, SOURCES_DEFAULT_DIR, packVec, unpackVec, topSourc
 
 export const SOURCE_FILES = {
   index: path.join(HOME, 'sources-index.json'),
+  last: path.join(HOME, 'sources-last.json'),   // итог последнего подбора — показывается на странице
   copies: path.join(HOME, 'sources-copies.json'), // отпечатки фото копий ВБ (по адресу), чтобы не скачивать заново
   thumbs: path.join(HOME, 'sources-thumbs'),
 };
@@ -75,7 +77,11 @@ export async function decoder(chromePath) {
       body = bytes;
       const r = await page.evaluate(async ({ n, t }) => {
         const blob = await (await fetch('/f', { cache: 'no-store' })).blob();
-        const bmp = await createImageBitmap(blob);
+        // Большие фото сразу уменьшаем — дальше рисовать и сжимать миниатюру быстрее.
+        const full = await createImageBitmap(blob);
+        const kk = Math.min(1, Math.max(t || 0, n * 2) / Math.max(full.width, full.height));
+        const bmp = kk < 1 ? await createImageBitmap(full, { resizeWidth: Math.max(1, Math.round(full.width * kk)), resizeHeight: Math.max(1, Math.round(full.height * kk)), resizeQuality: 'medium' }) : full;
+        if (bmp !== full) full.close();
         const c = new OffscreenCanvas(n, n);
         const x = c.getContext('2d', { willReadFrequently: true });
         x.fillStyle = '#fff'; x.fillRect(0, 0, n, n); x.drawImage(bmp, 0, 0, n, n);
@@ -101,10 +107,36 @@ export async function decoder(chromePath) {
 }
 
 // Один файл папки → запись указателя.
-async function readSource(f, dec, net) {
+// Чтение файла с диска. PSD — без слоёв (06.12.2026, «сканирование очень долгое»): заголовок, ресурсы и «сведённая»
+// картинка в конце файла; слои (обычно бо́льшая часть PSD) пропускаются.
+export async function loadBytes(f) {
   const isPsd = /\.ps[db]$/i.test(f.full);
   if (f.size > (isPsd ? MAX_PSD : MAX_BYTES)) return { err: 'слишком большой файл' };
-  const buf = readFileSync(f.full);
+  if (!isPsd) return { buf: await readFile(f.full) };
+  const fh = await openFile(f.full, 'r');
+  try {
+    const read = async (pos, len) => { const b = Buffer.alloc(len); const { bytesRead } = await fh.read(b, 0, len, pos); return b.subarray(0, bytesRead); };
+    const head = await read(0, 30);
+    if (head.toString('latin1', 0, 4) !== '8BPS') return { buf: await readFile(f.full) };
+    const psb = head.readUInt16BE(4) === 2;
+    const cm = head.readUInt32BE(26);
+    const resAt = 30 + cm;
+    const resLen = (await read(resAt, 4)).readUInt32BE(0);
+    const layAt = resAt + 4 + resLen;
+    const lb = await read(layAt, psb ? 8 : 4);
+    const layLen = psb ? Number(lb.readBigUInt64BE(0)) : lb.readUInt32BE(0);
+    const imgAt = layAt + lb.length + layLen;
+    const front = await read(0, layAt);
+    const image = await read(imgAt, Math.max(0, f.size - imgAt));
+    return { buf: Buffer.concat([front, Buffer.alloc(lb.length), image]) }; // слои = 0
+  } finally { await fh.close(); }
+}
+
+async function readSource(f, dec, net, pre) {
+  const isPsd = /\.ps[db]$/i.test(f.full);
+  const got = pre || await loadBytes(f);
+  if (got.err) return { err: got.err };
+  const buf = got.buf;
   let bytes = buf; let meta = {}; let from = '';
   if (isPsd) {
     const img = psdImage(buf);
@@ -133,12 +165,22 @@ export async function indexSources({ dir, dec, net, state = {}, log = () => {}, 
   log(`Исходники: файлов ${files.length}, новых или изменённых ${fresh.length}${removed ? `, убрано ${removed}` : ''}`);
   let errors = 0;
   let cut = false;
-  for (const f of fresh) {
+  // Файлы с Google Диска качаются по сети: читаем несколько следующих заранее, пока нейросеть занята текущим.
+  const AHEAD = 6;
+  const pending = new Map();
+  const want = (i) => { if (i < fresh.length && !pending.has(i)) pending.set(i, loadBytes(fresh[i]).catch((e) => ({ err: String(e.message || e).split('\n')[0].slice(0, 200) }))); };
+  const t0 = Date.now();
+  for (let i = 0; i < fresh.length; i++) {
+    const f = fresh[i];
     if (state.stop) break;
     if (until && Date.now() > until) { cut = true; break; }
-    state.text = `Читаю исходники: ${state.done + 1} из ${fresh.length} — ${f.rel}`;
+    for (let k = i; k < i + AHEAD; k++) want(k);
+    const left = state.done > 5 ? Math.round(((Date.now() - t0) / state.done) * (fresh.length - state.done) / 60000) : null;
+    state.text = `Читаю исходники: ${state.done + 1} из ${fresh.length}${left !== null ? ` (осталось ≈ ${left} мин)` : ''} — ${f.rel}`;
+    const pre = await pending.get(i);
+    pending.delete(i);
     let rec;
-    try { rec = await readSource(f, dec, net); } catch (e) {
+    try { rec = await readSource(f, dec, net, pre); } catch (e) {
       const m = String(e.message || e).split('\n')[0];
       rec = { err: /decode|could not be decoded|InvalidState/i.test(m) ? 'картинка не открылась (файл повреждён или не докачан с Диска)' : m.replace(/^page\.\w+:\s*/, '').slice(0, 200) };
     }
@@ -185,9 +227,12 @@ export async function matchSources({ call, dec, net, idx, state = {}, log = () =
     state.done++;
   }
   writeJson(SOURCE_FILES.copies, copies);
-  if (Object.keys(matches).length) await call('/api/ozon/wb-claims/sources', 'POST', { matches });
-  const good = Object.values(matches).filter((m) => m.top[0]?.score >= 60).length;
-  return { count: Object.keys(matches).length, good, failed };
+  // На сервер — частями по 100 (06.12.2026: одним запросом сотни копий не влезали в предел запроса, и подбор терялся).
+  const keys = Object.keys(matches);
+  for (let i = 0; i < keys.length; i += 100) await call('/api/ozon/wb-claims/sources', 'POST', { matches: Object.fromEntries(keys.slice(i, i + 100).map((k) => [k, matches[k]])) });
+  const best = Object.values(matches).map((m) => m.top[0]?.score || 0);
+  const good = best.filter((x) => x >= 60).length;
+  return { count: keys.length, good, failed, items: items.length, best };
 }
 
 // Полный шаг: указатель + подбор. Ответ — { ok, text }.
@@ -209,9 +254,17 @@ export async function runSources({ call, chromePath, profile, state = {}, log = 
     if (state.stop) return { ok: false, text: 'Остановлено. Прочитанное сохранено — продолжу с этого места.' };
     const m = await matchSources({ call, dec, net, idx: r.idx, state, log, only });
     const skippedText = Object.entries(r.skipped).map(([k, n]) => `${k} — ${n}`).join(', ');
+    // Итог — в файл: страница показывает его в «Исходниках к копиям», даже если окно открыли позже.
+    const band = (lo, hi) => (m.best || []).filter((x) => x >= lo && x < hi).length;
+    writeJson(SOURCE_FILES.last, {
+      at: new Date().toISOString(), dir, files: r.total, indexed: indexEntries(r.idx).length, read: r.read, errors: r.errors, cut: r.cut,
+      copies: m.items ?? 0, matched: m.count, good: m.good ?? 0, failed: m.failed ?? 0, note: m.text || '',
+      bands: { '75+': band(75, 101), '60–74': band(60, 75), '40–59': band(40, 60), '<40': band(0, 40) }, skipped: r.skipped,
+    });
     const text = [
       `Исходники: в папке ${r.total} картинок (новых прочитано ${r.read}${r.cut ? ` из ${r.fresh} — остальное позже, «Подобрать исходники заново»` : ''}${r.errors ? `, не прочитались ${r.errors}` : ''}).`,
       m.text ? `Подбор: ${m.text}.` : `Подбор: копий ${m.count}, с похожим исходником (от 60 %) — ${m.good}${m.failed ? `, фото копии не скачалось — ${m.failed}` : ''}.`,
+      !m.text && m.count && !m.good ? `Ни одной копии не нашлось исходника от 60 % (лучшие: ${[...(m.best || [])].sort((a, b) => b - a).slice(0, 5).join(', ')} %). Откройте «Исходники к копиям» → «Другие варианты» у копии или «Другой файл…».` : '',
       skippedText ? `Не читаются (нужен экспорт в JPG/PNG): ${skippedText}.` : '',
     ].filter(Boolean).join('\n');
     return { ok: true, text };
@@ -230,3 +283,6 @@ export function sourceFull(rel, dir) {
   if (path.isAbsolute(rel)) return rel;
   return path.join(dir || SOURCES_DEFAULT_DIR, rel);
 }
+
+// Итог последнего подбора (для страницы).
+export const lastSources = () => readJson(SOURCE_FILES.last, null);
