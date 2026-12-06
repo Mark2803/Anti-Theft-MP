@@ -6,11 +6,15 @@
 //      претензия.doc — то же для правки в Word; доказательства.pdf — их фото рядом с нашими, ссылки, сходство;
 //      артикулы.txt — по одному в строке; ПРОЧТИ.txt — что делать.
 //    В папке дня — «ВСЕ претензии для печати.pdf» (все претензии подряд, напечатать и подписать пачкой).
-//    Подпись робот не ставит: ВБ не принимает электронную подпись, а факсимиле можно оспорить.
+//    Подпись (06.12.2026, просьба Марка): после «Проверено» робот подписи (pc/sign.js) ставит факсимиле в места для подписи.
 // 2) fill — «Заполнить форму ВБ» у продавца: отдельное окно Chrome (свой профиль, вход в кабинет WB Partners —
 //    один раз вручную), робот выбирает тип и суть жалобы, ставит «Я правообладатель», e-mail/телефон, вводит артикулы,
 //    прикрепляет файлы и ОСТАНАВЛИВАЕТСЯ: галочку согласия и «Отправить» нажимает Марк. Если Марк отправил в этом
 //    окне — робот сам ставит «Подано» (отсчёт 10 дней); иначе Марк нажимает «Подано» на странице.
+// 3) send — этап 6 (06.12.2026): «Отправить подписанные в ВБ» — по очереди все продавцы «Подписано». Режим — настройка
+//    в окне приложения (cfg.wbSend): «Пробный прогон» (по умолчанию) — заполнить, поставить галочку согласия, подсветить
+//    «Отправить» и НЕ нажимать; «По-настоящему» — нажать «Отправить», дождаться подтверждения ВБ, отметить «Подано».
+//    По-настоящему отправляется только полный пакет: если чего-то не хватает — продавец пропускается, очередь останавливается.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync, openSync, readSync, closeSync } from 'node:fs';
@@ -300,7 +304,7 @@ export class ClaimFiller {
     this.state = { running: false, key: '', step: '', error: '', done: [] };
   }
 
-  status() { return { ...this.state }; }
+  status() { return { ...this.state, queue: this.queue ? { ...this.queue } : null }; }
 
   async ensureBrowser() {
     if (this.page && !this.page.isClosed()) return;
@@ -319,6 +323,69 @@ export class ClaimFiller {
 
   step(t) { this.state.step = t; this.log(`Форма ВБ: ${t}`); }
   async say(text, color = '#5b2a86') { await this.page.evaluate(banner, { text, color }).catch(() => {}); }
+
+  // Галочка согласия на последнем шаге (только для этапа 6: пробный прогон и «по-настоящему»).
+  async tickConsent() {
+    return this.page.evaluate(() => {
+      const boxes = [...document.querySelectorAll('input[type=checkbox]')];
+      const near = (el) => { let p = el; for (let i = 0; i < 6 && p; i++) { const t = (p.innerText || '').trim(); if (t) return t; p = p.parentElement; } return ''; };
+      const box = boxes.find((b) => /соглас|подтвержда|ознакомлен|достоверн/i.test(near(b)));
+      if (!box) return false;
+      if (!box.checked) box.click();
+      return box.checked;
+    }).catch(() => false);
+  }
+
+  // Кнопка «Отправить» внизу формы: только найти (и подсветить), нажимает её submitForm в режиме «по-настоящему».
+  submitButton() {
+    return this.page.locator('button', { hasText: /^\s*Отправить\s*$/i }).filter({ visible: true }).last();
+  }
+
+  async submitForm(entry) {
+    const b = this.submitButton();
+    if (!(await b.count())) throw new Error('кнопка «Отправить» не найдена');
+    if (await b.isDisabled().catch(() => false)) throw new Error('кнопка «Отправить» неактивна — форма заполнена не полностью');
+    const before = this.page.url();
+    await b.click({ timeout: 10_000 });
+    const end = Date.now() + 60_000;
+    while (Date.now() < end) {
+      await sleep(1500);
+      const t = await this.page.evaluate(() => document.body?.innerText || '').catch(() => '');
+      if (/Обращение (успешно )?(отправлено|создано)|успешно отправлен/i.test(t) || (this.page.url() !== before && !this.page.url().includes('new-appeal'))) {
+        const ticket = (t.match(/(?:обращени[ея]|номер)[^\d]{0,20}(\d{4,})/i) || [])[1] || '';
+        await this.call('/api/ozon/wb-claims/mark', 'POST', { key: entry.key, action: 'filed', ...(ticket ? { ticket } : {}) });
+        return ticket;
+      }
+      if (/ошибк|не удалось|заполните обязательн/i.test(t.slice(-2000)) && Date.now() > end - 50_000) throw new Error('ВБ показал ошибку после «Отправить» — посмотрите окно формы');
+    }
+    throw new Error('ВБ не подтвердил отправку за минуту — проверьте «Исходящие» в кабинете');
+  }
+
+  // Этап 6: по очереди все продавцы entries. mode — 'dry' (пробный прогон) или 'live' (по-настоящему).
+  async sendQueue({ entries, profile, root, mode }) {
+    if (this.state.running || this.queue?.running) throw new Error('Робот уже заполняет форму');
+    const q = this.queue = { running: true, mode, total: entries.length, done: 0, sent: 0, dry: 0, failed: [], stop: false, text: '' };
+    try {
+      for (const entry of entries) {
+        if (q.stop) { q.text = 'Остановлено.'; break; }
+        q.text = `${q.done + 1}/${q.total}: «${entry.name}»`;
+        const r = await this.fill({ entry, profile, root, mode });
+        q.done++;
+        if (r.error) {
+          q.failed.push(`«${entry.name}»: ${r.error}`);
+          if (mode === 'live') { q.text = `Остановлено на «${entry.name}»: ${r.error}`; break; }
+        } else if (mode === 'live') q.sent++; else q.dry++;
+        if (mode === 'dry' && q.done < q.total) await sleep(15_000); // время посмотреть заполненную форму
+        else await sleep(3000 + Math.random() * 3000);
+      }
+      if (!q.stop && !/^Остановлено/.test(q.text)) {
+        q.text = mode === 'live'
+          ? `Отправлено в ВБ: ${q.sent} из ${q.total}.${q.failed.length ? ` Не отправлено: ${q.failed.join('; ')}` : ''}`
+          : `Пробный прогон: форма заполнена у ${q.dry} из ${q.total}, ничего не отправлено.${q.failed.length ? ` Не получилось: ${q.failed.join('; ')}` : ''}`;
+      }
+    } finally { q.running = false; }
+    return { ...q };
+  }
 
   // Нажать кнопку по тексту. Кнопки отправки — запрещены.
   async clickButton(text) {
@@ -374,7 +441,8 @@ export class ClaimFiller {
   }
 
   // Заполнить обращение по продавцу. entry — запись журнала (folder, nms), profile — данные правообладателя, root — папка жалоб.
-  async fill({ entry, profile, root }) {
+  // mode: 'manual' — остановиться для Марка (как раньше); 'dry' / 'live' — этап 6 (см. sendQueue).
+  async fill({ entry, profile, root, mode = 'manual' }) {
     if (this.state.running) throw new Error('Робот уже заполняет форму');
     Object.assign(this.state, { running: true, key: entry.key, step: '', error: '', done: [] });
     this.sentAt = 0;
@@ -382,6 +450,7 @@ export class ClaimFiller {
       const nms = (entry.nms || []).filter((x) => /^\d{5,12}$/.test(x));
       if (!nms.length) throw new Error('У продавца нет артикулов');
       if (!profile.email) throw new Error('Не указан e-mail в «Данных для претензии» — в форме ВБ он обязателен');
+      if (mode !== 'manual' && !(entry.status === 'signed' || (entry.status === 'filled' && entry.signedAt))) throw new Error('отправляются только подписанные документы (этап 5)');
       const files = {
         claim: entry.folder ? signedScan(entry.folder) : '',
         evidence: entry.folder && existsSync(path.join(entry.folder, 'доказательства.pdf')) ? path.join(entry.folder, 'доказательства.pdf') : '',
@@ -424,6 +493,7 @@ export class ClaimFiller {
 
       this.step('документы');
       miss.push(...await this.attach(files));
+      if (mode !== 'manual') return await this.finishSend(entry, mode, miss, nms);
       // Галочку согласия и «Отправить» — только Марк.
       const note = [
         'АНТИВОР: форма заполнена, ничего не отправлено.',
@@ -443,6 +513,30 @@ export class ClaimFiller {
     } finally {
       this.state.running = false;
     }
+    return this.status();
+  }
+
+  // Конец этапа 6 для одного продавца: галочка согласия, затем «Отправить» (live) или подсветка без нажатия (dry).
+  async finishSend(entry, mode, miss, nms) {
+    // Чего-то не хватает (пустая папка «Полномочия», нет подписанной претензии…) — по-настоящему не отправляем.
+    const hard = miss.filter((m) => !/папка «Документы на права» пустая/.test(m));
+    if (!(await this.tickConsent())) hard.push('галочка согласия не найдена');
+    if (hard.length) {
+      await this.say(`АНТИВОР: ${mode === 'live' ? 'НЕ отправлено' : 'пробный прогон'} — не хватает: ${hard.join('; ')}.`, '#b5451b');
+      if (mode === 'live') throw new Error(`не хватает: ${hard.join('; ')}`);
+    }
+    if (mode === 'dry') {
+      await this.submitButton().evaluate((el) => { el.style.outline = '4px solid #f2b705'; el.style.outlineOffset = '3px'; }).catch(() => {});
+      await this.say(`АНТИВОР — ПРОБНЫЙ ПРОГОН: «${entry.name}», артикулов ${nms.length}. Всё заполнено, галочка стоит.\nКнопка «Отправить» подсвечена — робот её НЕ нажимает.`, '#8a6d00');
+      await this.call('/api/ozon/wb-claims/mark', 'POST', { key: entry.key, action: 'dry', note: hard.length ? `не хватает: ${hard.join('; ')}` : `артикулов ${nms.length}` }).catch(() => {});
+      this.step(`пробный прогон: «${entry.name}» — заполнено, не отправлено`);
+      if (hard.length) throw new Error(`не хватает: ${hard.join('; ')}`);
+      return this.status();
+    }
+    this.step(`«${entry.name}»: нажимаю «Отправить»`);
+    const ticket = await this.submitForm(entry);
+    await this.say(`АНТИВОР: «${entry.name}» отправлено${ticket ? `, обращение № ${ticket}` : ''}. Отмечено «Подано».`, '#1b6b3a');
+    this.step(`«${entry.name}»: отправлено, отмечено «Подано»`);
     return this.status();
   }
 

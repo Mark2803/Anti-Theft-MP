@@ -58,7 +58,7 @@ test('доказательства: их фото и наше, ссылка, с�
   assert.match(html, /mine\.jpg/);
   assert.match(html, /91 %/);
   assert.match(html, /04\.12\.2026/);
-  assert.match(readmeText(g, normalizeProfile({ email: 'a@b.ru' }), '2026-12-04'), /«Отправить» сами/);
+  assert.match(readmeText(g, normalizeProfile({ email: 'a@b.ru' }), '2026-12-04'), /остановится перед «Отправить»/);
 });
 
 test('данные правообладателя: чистка и чего не хватает', () => {

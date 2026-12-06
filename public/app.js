@@ -440,7 +440,8 @@ async function loadClaims() {
   // Проба на одном продавце (04.12.2026, Марк не нашёл кнопку): список продавцов виден и на сайте, и в окне приложения.
   $('#cl-ready-list').innerHTML = claims.ready.length ? `<p class="hint"><b>Проба на одном продавце:</b> нажмите «Только этого (проба)» у продавца — документы подготовятся только на него.${PC ? '' : ' Готовит их приложение на компьютере: кнопка откроет окно «Антивор» сразу на вкладке «Wildberries» и начнёт пробу.'}</p><div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="${PC ? 'blue' : 'ghost'} small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div>` : '';
   const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
-  $('#cl-zip').hidden = !PC || !claims.rows.some((r) => r.status === 'prepared' || r.status === 'filled');
+  renderStages();
+  $('#cl-zip').hidden = !PC || !claims.rows.some((r) => ['prepared', 'checked', 'signed', 'filled'].includes(r.status));
   if (PC) $('#cl-zip').href = pcUrl('wb/claims/zip');
   // Статистика: по продавцу — сколько артикулов, сколько уже удалено; по артикулу — состояние.
   const st = claims.stats || [];
@@ -458,9 +459,12 @@ async function loadClaims() {
     <td><b>${esc(r.name)}</b>${r.id ? `<br><span class="hint">№ ${esc(r.id)}</span>` : ''}</td>
     <td>${(r.nms || []).length}</td>
     <td><b>${esc(r.statusText)}</b>${r.hint ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}</td>
-    <td class="hint">готово ${ruDay(r.preparedAt)}${r.filedAt ? `<br>подано ${ruDay(r.filedAt)}${r.ticket ? `, № ${esc(r.ticket)}` : ''}<br>ответ до ${ruDay(r.deadline)}` : ''}${r.closedAt ? `<br>закрыто ${ruDay(r.closedAt)}` : ''}</td>
-    <td>${r.status !== 'closed' && r.status !== 'filed' && PC ? btn('fill', r.key, 'Заполнить форму ВБ', 'blue') : ''}
-      ${r.folder && PC ? `<a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'претензия-для-подписи.pdf' })}">Претензия</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'доказательства.pdf' })}">Доказательства</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'права-исходники.pdf' })}">Права (исходники)</a><a class="btn ghost small" href="${pcUrl('wb/claims/zip', { key: r.key })}" download>Архив</a>${btn('folder', r.key, 'Папка')}` : ''}
+    <td class="hint">готово ${ruDay(r.preparedAt)}${r.checkedAt ? `<br>проверено ${ruDay(r.checkedAt)}` : ''}${r.signedAt ? `<br>подписано ${ruDay(r.signedAt)}` : ''}${r.filedAt ? `<br>подано ${ruDay(r.filedAt)}${r.ticket ? `, № ${esc(r.ticket)}` : ''}<br>ответ до ${ruDay(r.deadline)}` : ''}${r.closedAt ? `<br>закрыто ${ruDay(r.closedAt)}` : ''}</td>
+    <td>${r.status === 'prepared' ? btn('checked', r.key, 'Проверено ✓', 'blue') : ''}
+      ${r.status === 'checked' && PC ? btn('sign', r.key, 'Подписать', 'blue') : ''}
+      ${r.status === 'checked' || r.status === 'signed' ? btn('unchecked', r.key, 'Снять «Проверено»') : ''}
+      ${r.status !== 'closed' && r.status !== 'filed' && PC ? btn('fill', r.key, 'Заполнить форму ВБ', r.status === 'signed' ? 'blue' : 'ghost') : ''}
+      ${r.folder && PC ? `<a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: r.signedAt ? 'претензия-подписана.pdf' : 'претензия-для-подписи.pdf' })}">Претензия</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'доказательства.pdf' })}">Доказательства</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'права-исходники.pdf' })}">Права (исходники)</a><a class="btn ghost small" href="${pcUrl('wb/claims/zip', { key: r.key })}" download>Архив</a>${btn('folder', r.key, 'Папка')}` : ''}
       ${r.status !== 'filed' && r.status !== 'closed' ? btn('filed', r.key, 'Подано') : ''}
       ${r.status === 'filed' ? btn('closed', r.key, 'Закрыть') : ''}
       ${r.status === 'closed' ? btn('reopen', r.key, 'Открыть снова') : ''}</td></tr>`).join('')}</tbody></table>` : '';
@@ -470,11 +474,12 @@ async function loadClaims() {
   // Окно открыли, пока документы готовятся (или уже готовы) — показать, что делает робот и чем кончилось.
   if (PC && !clTimer) {
     api('pc/wb/claims/status').then((s) => {
-      if (s.busy || s.sources?.busy || s.fill?.running || s.recheck?.running) claimsWatch();
+      if (s.busy || s.sources?.busy || s.fill?.running || s.recheck?.running || s.sign?.busy || s.fill?.queue?.running) claimsWatch();
       else if (s.text) { const m = $('#cl-msg'); m.hidden = false; m.style.whiteSpace = 'pre-line'; m.textContent = s.text; }
     }).catch(() => {});
   }
   if (PC && !claims.rows.length) $('#cl-rows').innerHTML = '<p class="hint">Здесь появятся продавцы с кнопками «Претензия», «Доказательства», «Архив», «Заполнить форму ВБ» — после «Подготовить документы» или «Только этого (проба)».</p>';
+  if (PC) loadSignBox().catch(() => {});
   // Счётчик «С исходником X из Y» виден и в свёрнутом блоке: X = 0 — значит, «права-исходники.pdf» делать не из чего.
   await loadSources().catch(() => { $('#cl-src-sub').textContent = ''; });
 }
@@ -599,6 +604,19 @@ $('#cl-rows').addEventListener('click', async (e) => {
       return;
     }
     if (act === 'folder') { await api('pc/wb/claims/open', { method: 'POST', body: JSON.stringify({ dir: row?.folder || '' }) }); return; }
+    if (act === 'checked') {
+      // Этап 4 → 5: проверено; если включено «Подписывать сразу» и указан файл подписи — робот подписи начинает сам.
+      await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'checked' }) });
+      if (PC && signInfo?.autoSign && signInfo?.ok) {
+        await api('pc/wb/sign/run', { method: 'POST', body: JSON.stringify({ auto: true }) }).then(() => { toast('Проверено. Робот подписи ставит факсимиле…'); claimsWatch(); }).catch((err) => toast(err.message));
+      } else toast(PC && !signInfo?.ok ? 'Проверено. Чтобы робот подписал, укажите файл подписи (этап 5).' : 'Проверено — документы ждут подписи (этап 5).', 6000);
+    } else if (act === 'unchecked') {
+      if (!confirm('Снять «Проверено»? Документы снова будут ждать проверки. Если они уже подписаны, подпись в файлах останется — чтобы переделать, «Подготовить документы» заново.')) return;
+      await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'unchecked' }) });
+    } else if (act === 'sign') {
+      await api('pc/wb/sign/run', { method: 'POST', body: JSON.stringify({ only: key }) });
+      toast('Робот подписи ставит факсимиле…'); claimsWatch(); return;
+    } else
     if (act === 'filed') {
       const date = prompt('Дата подачи (ДД.ММ.ГГГГ):', new Date().toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }));
       if (date === null) return;
@@ -628,11 +646,14 @@ function claimsWatch() {
       const m = $('#cl-msg');
       const src = s.sources || {};
       const srcLine = src.phase ? `${src.text}${src.total ? ` (${Math.round((100 * src.done) / src.total)} %)` : ''}` : '';
-      const t = s.busy ? [s.text, srcLine].filter(Boolean).join('\n') : src.busy ? srcLine || src.text : s.fill?.running ? `Форма ВБ: ${s.fill.step}` : s.recheck?.running ? s.recheck.text : [s.text, src.text, s.fill?.step ? `Форма ВБ: ${s.fill.step}` : '', s.fill?.error ? `Ошибка: ${s.fill.error}` : '', s.recheck?.text || ''].filter(Boolean).join('\n');
+      const q = s.fill?.queue;
+      const t = s.busy ? [s.text, srcLine].filter(Boolean).join('\n') : src.busy ? srcLine || src.text : s.sign?.busy ? `Подпись: ${s.sign.text}` : q?.running ? `${q.mode === 'live' ? 'Отправка в ВБ' : 'Пробный прогон'}: ${q.text}${s.fill?.step ? ` — ${s.fill.step}` : ''}` : s.fill?.running ? `Форма ВБ: ${s.fill.step}` : s.recheck?.running ? s.recheck.text : [s.text, src.text, s.sign?.text ? `Подпись: ${s.sign.text}` : '', q?.text ? `${q.mode === 'live' ? 'Отправка' : 'Пробный прогон'}: ${q.text}` : '', !q && s.fill?.step ? `Форма ВБ: ${s.fill.step}` : '', !q && s.fill?.error ? `Ошибка: ${s.fill.error}` : '', s.recheck?.text || ''].filter(Boolean).join('\n');
       m.hidden = !t; m.textContent = t; m.style.whiteSpace = 'pre-line';
       $('#cl-recheck-stop').hidden = !s.recheck?.running;
+      $('#cl-sign-stop').hidden = !s.sign?.busy;
+      $('#cl-send-stop').hidden = !q?.running;
       $('#cl-src-stop').hidden = !(src.busy || (s.busy && src.phase));
-      if (!s.busy && !src.busy && !s.fill?.running && !s.recheck?.running) { clearInterval(clTimer); clTimer = null; await loadClaims(); await load(); }
+      if (!s.busy && !src.busy && !s.fill?.running && !s.recheck?.running && !s.sign?.busy && !q?.running) { clearInterval(clTimer); clTimer = null; await loadClaims(); await load(); }
     } catch { /* нет связи */ }
   }, 2000);
 }
@@ -652,6 +673,67 @@ if (PC) {
     try { await api('pc/wb/claims/recheck', { method: 'POST', body: '{}' }); claimsWatch(); } catch (err) { toast(err.message); }
   });
   $('#cl-recheck-stop').addEventListener('click', () => api('pc/wb/claims/recheck', { method: 'POST', body: JSON.stringify({ stop: true }) }).catch(() => {}));
+}
+
+// Шесть этапов (06.12.2026, просьба Марка): 1 поиск → 2 Y/N → 3 документы → 4 проверка → 5 подпись → 6 отправка.
+function renderStages() {
+  const st = claims?.stages || [];
+  $('#cl-stages').innerHTML = st.map((x) => `<li class="${x.wait ? 'wait' : ''}"><b><span class="n">${x.n}</span>${esc(x.title)}</b>
+    <span class="hint">${esc(x.info)}</span>${x.wait ? `<br><span class="w">ждёт: ${x.wait}</span>` : ''}</li>`).join('');
+}
+// Этапы 5–6 в окне приложения: файл подписи, «подписывать сразу», режим отправки.
+let signInfo = null;
+const pcLink = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
+async function loadSignBox() {
+  const s = await api('pc/wb/claims/status');
+  signInfo = s.sign || null;
+  $('#cl-sign-box').hidden = false; $('#cl-send-box').hidden = false;
+  const f = $('#cl-sign-form');
+  if (!f.dataset.dirty) f.elements.signature.value = signInfo?.file || '';
+  $('#cl-sign-auto').checked = Boolean(signInfo?.autoSign);
+  const img = $('#cl-sign-img');
+  if (signInfo?.ok) { if (img.dataset.file !== signInfo.file) { img.src = `${pcLink('wb/sign/preview')}&t=${Date.now()}`; img.dataset.file = signInfo.file; } img.hidden = false; $('#cl-sign-file').textContent = 'Так подпись ляжет на лист (поля обрезаны, фон убран).'; } else { img.hidden = true; $('#cl-sign-file').textContent = signInfo?.file ? 'Файл подписи не найден — проверьте путь.' : 'Файл подписи не указан.'; }
+  const waitSign = (claims?.rows || []).filter((r) => r.status === 'checked').length;
+  const waitSend = (claims?.rows || []).filter((r) => r.status === 'signed' || (r.status === 'filled' && r.signedAt)).length;
+  $('#cl-sign-run').textContent = `Подписать проверенные (${waitSign})`; $('#cl-sign-run').disabled = !waitSign || !signInfo?.ok;
+  for (const r of document.querySelectorAll('input[name="cl-send-mode"]')) r.checked = r.value === (s.wbSend || 'dry');
+  $('#cl-send-run').textContent = `${s.wbSend === 'live' ? 'Отправить подписанные в ВБ' : 'Пробный прогон отправки'} (${waitSend})`;
+  $('#cl-send-run').className = s.wbSend === 'live' ? 'red' : 'blue';
+  $('#cl-send-run').disabled = !waitSend;
+}
+if (PC) {
+  const saveSign = (body) => api('pc/wb/sign/settings', { method: 'POST', body: JSON.stringify(body) });
+  $('#cl-sign-form').addEventListener('input', (e) => { e.currentTarget.dataset.dirty = '1'; });
+  $('#cl-sign-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    try { await saveSign({ signature: f.elements.signature.value.trim() }); delete f.dataset.dirty; $('#cl-sign-img').dataset.file = ''; toast('Файл подписи сохранён'); await loadSignBox(); } catch (err) { toast(err.message, 6000); }
+  });
+  $('#cl-sign-auto').addEventListener('change', (e) => saveSign({ autoSign: e.target.checked }).then(loadSignBox).catch((err) => toast(err.message)));
+  for (const r of document.querySelectorAll('input[name="cl-send-mode"]')) {
+    r.addEventListener('change', async (e) => {
+      if (e.target.value === 'live' && !confirm('Включить отправку ПО-НАСТОЯЩЕМУ? Робот сам нажмёт «Отправить» в форме ВБ — обращение уйдёт продавцу и в ВБ, отменить его нельзя. Перед каждой отправкой робот всё равно спросит слово ОТПРАВИТЬ.')) { await loadSignBox(); return; }
+      try { await saveSign({ wbSend: e.target.value }); toast(e.target.value === 'live' ? 'Режим: отправка по-настоящему' : 'Режим: пробный прогон (ничего не отправляется)'); } catch (err) { toast(err.message); }
+      await loadSignBox();
+    });
+  }
+  $('#cl-sign-run').addEventListener('click', async () => {
+    try { await api('pc/wb/sign/run', { method: 'POST', body: '{}' }); toast('Робот подписи ставит факсимиле в проверенные документы…'); claimsWatch(); } catch (err) { toast(err.message, 6000); }
+  });
+  $('#cl-sign-stop').addEventListener('click', () => api('pc/wb/sign/run', { method: 'POST', body: JSON.stringify({ stop: true }) }).catch(() => {}));
+  $('#cl-send-run').addEventListener('click', async () => {
+    const live = document.querySelector('input[name="cl-send-mode"]:checked')?.value === 'live';
+    const n = (claims?.rows || []).filter((r) => r.status === 'signed' || (r.status === 'filled' && r.signedAt)).length;
+    let confirmWord = '';
+    if (live) {
+      const w = prompt(`Отправить в ВБ по-настоящему обращения на ${n} продавцов? Отменить отправку нельзя.\nВведите слово ОТПРАВИТЬ:`, '');
+      if (w === null) return;
+      if (w.trim().toUpperCase() !== 'ОТПРАВИТЬ') { toast('Не отправлено: слово не совпало'); return; }
+      confirmWord = w;
+    } else if (!confirm(`Пробный прогон: робот заполнит форму ВБ по ${n} продавцам и остановится перед «Отправить» у каждого. Ничего не отправится. Начать?`)) return;
+    try { await api('pc/wb/claims/send', { method: 'POST', body: JSON.stringify({ mode: live ? 'live' : 'dry', confirm: confirmWord }) }); toast('Открываю форму ВБ в отдельном окне Chrome…', 6000); claimsWatch(); } catch (err) { toast(err.message, 6000); }
+  });
+  $('#cl-send-stop').addEventListener('click', () => api('pc/wb/claims/send', { method: 'POST', body: JSON.stringify({ stop: true }) }).catch(() => {}));
 }
 
 let wbFirst = true;
