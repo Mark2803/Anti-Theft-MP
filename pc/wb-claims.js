@@ -335,6 +335,24 @@ export function sellerMatches(shown, name) {
   return Boolean(n) && norm(shown).includes(n);
 }
 
+// Сверка продавца на шаге «Продавец и товары» (06.12.2026, скрин Марка): ВБ показывает не название магазина,
+// а юрлицо, ИНН и группу бренда («Бренд отсутствует»), под ними — принятые артикулы. Продавца ВБ подвязывает сам.
+// Годится, если: совпало название магазина, ИЛИ в блоке ровно один продавец (одно «ИНН») и все наши артикулы приняты.
+export function sellerCheck(shown, name, nms = []) {
+  const t = String(shown || '');
+  const m = t.match(/^(.*?)\s*ИНН\s*:?\s*([0-9A-ZА-Я]{6,20})/i);
+  const legal = m ? m[1].trim() : '';
+  const inn = m ? m[2] : '';
+  const sellers = (t.match(/ИНН\s*:?/gi) || []).length;
+  const missing = nms.filter((nm) => !t.includes(nm));
+  const err = /не найден|не существует|другого продавца|ошибк/i.test(t);
+  if (sellerMatches(t, name)) return { ok: true, legal, inn, why: 'название магазина совпало' };
+  if (err) return { ok: false, legal, inn, why: 'ВБ показал ошибку у артикулов' };
+  if (sellers !== 1) return { ok: false, legal, inn, why: sellers ? `в форме ${sellers} продавца` : 'ВБ не показал продавца' };
+  if (missing.length) return { ok: false, legal, inn, why: `ВБ не принял артикулы: ${missing.join(', ')}` };
+  return { ok: true, legal, inn, why: 'один продавец, все артикулы приняты' };
+}
+
 // Полоса поверх формы ВБ (в странице).
 function banner({ text, color }) {
   let el = document.getElementById('antivor-claim');
@@ -605,8 +623,10 @@ export class ClaimFiller {
       // Сверка продавца (06.12.2026, Марк: «по номеру ВБ выдаёт совсем другого продавца»): после артикулов ВБ сам показывает,
       // чьи это товары (юрлицо, ИНН, магазин). Магазин должен быть тот, на кого жалоба, — иначе по-настоящему не отправляем.
       const who = await this.sellerShown();
-      if (!sellerMatches(who, entry.name)) miss.push(`продавец в форме не тот: ВБ показал «${who.slice(0, 120) || 'ничего'}», а жалоба на «${entry.name}» — проверьте артикулы`);
-      else await this.show(`продавец в форме совпал: «${entry.name}»`);
+      const sc = sellerCheck(who, entry.name, nms);
+      this.formSeller = sc.legal ? `${sc.legal}${sc.inn ? `, ИНН ${sc.inn}` : ''}` : '';
+      if (!sc.ok) miss.push(`продавец в форме под вопросом (${sc.why}): ВБ показал «${who.slice(0, 160) || 'ничего'}», жалоба на «${entry.name}» — проверьте артикулы`);
+      else await this.show(`продавец в форме: ${this.formSeller || entry.name} — ${sc.why}`);
       await this.clickButton('Продолжить').catch(() => miss.push('кнопка «Продолжить» на шаге «Продавец и товары»'));
       await sleep(1500);
 
@@ -648,7 +668,7 @@ export class ClaimFiller {
     if (mode === 'dry') {
       await this.submitButton().evaluate((el) => { el.style.outline = '4px solid #f2b705'; el.style.outlineOffset = '3px'; }).catch(() => {});
       await this.say(`АНТИВОР — ПРОБНЫЙ ПРОГОН: «${entry.name}», артикулов ${nms.length}. Всё заполнено, галочка стоит.\nКнопка «Отправить» подсвечена — робот её НЕ нажимает.`, '#8a6d00');
-      await this.call('/api/ozon/wb-claims/mark', 'POST', { key: entry.key, action: 'dry', note: hard.length ? `не хватает: ${hard.join('; ')}` : `артикулов ${nms.length}` }).catch(() => {});
+      await this.call('/api/ozon/wb-claims/mark', 'POST', { key: entry.key, action: 'dry', note: (hard.length ? `не хватает: ${hard.join('; ')}` : `артикулов ${nms.length}`) + (this.formSeller ? `; ВБ показал продавца: ${this.formSeller}` : '') }).catch(() => {});
       this.step(`пробный прогон: «${entry.name}» — заполнено, не отправлено`);
       if (hard.length) throw new Error(`не хватает: ${hard.join('; ')}`);
       return this.status();
@@ -671,21 +691,31 @@ export class ClaimFiller {
     }).catch(() => '');
   }
 
-  // Шаг «Продавец и товары»: поле артикула → ввод → Enter / «Ок». Возвращает, сколько артикулов видно на странице.
+  // Шаг «Продавец и товары» (06.12.2026, Марк: «добавлять по одному артикулу»): вписать ОДИН артикул в поле
+  // «Артикул продавца» → нажать «Добавить» → дождаться, что ВБ показал его под продавцом → следующий.
+  // Возвращает, сколько артикулов ВБ принял.
   async addArticles(nms) {
     const input = this.page.locator('xpath=//input[contains(translate(@placeholder,"АРТИКУЛ","артикул"),"артикул") or contains(translate(@aria-label,"АРТИКУЛ","артикул"),"артикул")] | //*[contains(translate(normalize-space(text()),"АРТИКУЛ","артикул"),"артикул")]/following::input[not(@type="file") and not(@type="checkbox") and not(@type="radio")][1]').first();
     if (!(await input.count())) return 0;
+    const add = this.page.locator('button', { hasText: /^\s*Добавить\s*$/i }).filter({ visible: true }).first();
+    const shown = (nm) => this.page.evaluate((x) => (document.body?.innerText || '').includes(x), nm).catch(() => false);
+    let ok = 0;
     for (const nm of nms) {
+      if (await shown(nm)) { ok++; continue; } // уже добавлен (повторный прогон формы)
       await this.show(`ввожу артикул ${nm}`, input);
+      await input.fill('').catch(() => {});
       await input.fill(nm).catch(() => {});
-      await input.press('Enter').catch(() => {});
-      await sleep(400);
-      const ok = this.page.locator('button', { hasText: /^\s*(Ок|OK|Добавить)\s*$/i }).first();
-      if (await ok.isVisible().catch(() => false)) await ok.click().catch(() => {});
-      await sleep(500);
+      await sleep(300);
+      if (await add.count()) {
+        await this.show(`нажимаю «Добавить» для ${nm}`, add);
+        await add.click({ timeout: 10_000 }).catch(() => {});
+      } else await input.press('Enter').catch(() => {});
+      let seen = false;
+      for (let i = 0; i < 20 && !seen; i++) { await sleep(300); seen = await shown(nm); }
+      if (seen) ok++;
+      else await this.show(`ВБ не показал артикул ${nm} — иду дальше, проверьте его вручную`);
     }
-    const t = await this.page.evaluate(() => document.body?.innerText || '').catch(() => '');
-    return nms.filter((nm) => t.includes(nm)).length;
+    return ok;
   }
 
   // Шаг «Документы»: каждому полю файла — свои файлы по подписи рядом. Возвращает, что осталось сделать вручную.

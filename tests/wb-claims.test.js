@@ -205,3 +205,15 @@ test('форма ВБ: сверка продавца по тому, что ВБ 
   assert.equal(sellerMatches('«Чай-Ёлка» 123', 'Чай-Елка'), true);
   assert.equal(sellerMatches('', 'Альфа'), false);
 });
+
+test('форма ВБ: продавец по юрлицу и ИНН (скрин Марка 06.12.2026)', async () => {
+  const { sellerCheck } = await import('../pc/wb-claims.js');
+  const shown = '莆田市涵江区来拓电子商务商行（个体工商户） ИНН: 92350303MAG0QKNQ16 Бренд отсутствует 2156275785 2164262395';
+  const a = sellerCheck(shown, 'lai tuo', ['2156275785', '2164262395']);
+  assert.equal(a.ok, true);
+  assert.equal(a.inn, '92350303MAG0QKNQ16');
+  assert.match(a.legal, /莆田市/);
+  assert.equal(sellerCheck(shown, 'lai tuo', ['2156275785', '2164262395', '111222333']).ok, false);
+  assert.equal(sellerCheck('', 'lai tuo', ['2156275785']).ok, false);
+  assert.equal(sellerCheck('ИП Иванов ИНН: 1234567890 Альфа Дом Премиум 2087089068', 'Альфа дом премиум', []).ok, true);
+});
