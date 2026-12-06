@@ -36,3 +36,10 @@ test('жалобы ВБ: шесть сворачиваемых этапов по
   assert.match(send, /value="dry"/); assert.match(send, /value="live"/);
   assert.match(js, /'Открыть и проверить', 'blue big'/);
 });
+
+test('окно просмотра: документ продавца разрешено показывать в рамке страницы', () => {
+  const agent = readFileSync(new URL('../pc/agent.js', import.meta.url), 'utf8');
+  const blk = agent.slice(agent.indexOf("p === '/api/pc/wb/claims/file'"), agent.indexOf("p === '/api/pc/wb/claims/recheck'"));
+  assert.match(blk, /'X-Frame-Options': 'SAMEORIGIN'/);
+  assert.match(blk, /'application\/pdf', inFrame/);
+});
