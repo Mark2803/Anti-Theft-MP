@@ -290,3 +290,47 @@ export function pickSource(rec, min = SOURCE_MIN) {
 
 // Имя файла из относительного пути (и для Windows, и для Linux).
 export const baseName = (rel) => String(rel || '').split(/[\\/]/).pop();
+
+// --- Элементы дизайна из папки «Исходники» товара (06.12.2026, Марк: «в качестве доказательства — элементы исходников:
+// плашки, фото чая, карта; у каждого чая своя папка с понятным именем, внутри — «Исходники»») ---
+// rels — все файлы указателя (относительные пути от папки исходников, разделитель \ или /).
+const SRC_DIR_RE = /^исходник/i;
+const parts = (rel) => String(rel || '').split(/[\\/]/).filter(Boolean);
+const lower = (s) => String(s).toLowerCase().replace(/ё/g, 'е');
+// Папки товаров: те, у которых есть подпапка «Исходники…». { dir: ['Карточки товара','Ай Тиа','Смола ГАБА'], name, src: 'Исходники' }.
+export function teaFolders(rels) {
+  const out = new Map();
+  for (const rel of rels) {
+    const p = parts(rel);
+    for (let i = 1; i < p.length - 1; i++) {
+      if (SRC_DIR_RE.test(p[i])) { const dir = p.slice(0, i); const k = lower(dir.join('/')); if (!out.has(k)) out.set(k, { dir, name: dir[dir.length - 1], src: p[i] }); break; }
+    }
+  }
+  return [...out.values()];
+}
+// Слова названия без окончаний (габа / габы, смола / смолы → «габ», «смол»), от двух букв (чтобы «шу пуэр» ≠ «пуэр»).
+const words = (s) => [...new Set(lower(s).replace(/[^a-zа-я0-9]+/g, ' ').split(' ').filter((w) => w.length >= 2)
+  .map((w) => (w.length > 3 ? w.replace(/[аеиоуыэюяйь]+$/, '') : w).slice(0, 6)))];
+// Папка товара для копии: 1) та, внутри которой лежит подобранный готовый макет (самый надёжный путь — без угадывания по имени);
+// 2) иначе — по названию: все слова имени папки есть в названии карточки (продавца или нашей). Несколько — с самым длинным именем.
+export function teaFolderFor(folders, { sourceRel = '', titles = [] } = {}) {
+  if (sourceRel && !/^[a-z]:|^\\\\|^\//i.test(sourceRel)) {
+    const p = lower(parts(sourceRel).join('/'));
+    const hit = folders.filter((f) => p.startsWith(`${lower(f.dir.join('/'))}/`)).sort((a, b) => b.dir.length - a.dir.length)[0];
+    if (hit) return { ...hit, how: 'папка макета' };
+  }
+  const t = new Set(titles.flatMap(words));
+  const fit = folders.filter((f) => { const w = words(f.name); return w.length && w.every((x) => t.has(x)); })
+    .sort((a, b) => words(b.name).length - words(a.name).length);
+  return fit[0] ? { ...fit[0], how: 'по названию' } : null;
+}
+// Файлы-элементы папки «Исходники» товара (со всеми подпапками). files — idx.files { rel: { date, mtime, err } }.
+// Порядок: сначала самые похожие на фото продавца (если есть отпечатки), потом по дате создания. Не больше max.
+export function teaElements(files, folder, { max = 9, vec = null } = {}) {
+  if (!folder) return [];
+  const pre = `${lower([...folder.dir, folder.src].join('/'))}/`;
+  const list = Object.entries(files || {}).filter(([rel, e]) => !e.err && lower(parts(rel).join('/')).startsWith(pre))
+    .map(([rel, e]) => ({ rel, date: e.date || '', mtime: e.mtime || 0, score: vec && e.e ? Math.max(0, dot(vec, unpackVec(e.e))) : 0 }));
+  list.sort((a, b) => b.score - a.score || String(a.date || a.mtime).localeCompare(String(b.date || b.mtime)) || a.rel.localeCompare(b.rel, 'ru'));
+  return list.slice(0, max).map(({ rel, date, mtime }) => ({ rel, date, mtime }));
+}

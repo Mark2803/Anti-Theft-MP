@@ -23,8 +23,8 @@ import { chromium } from 'playwright';
 import { HOME } from './config.js';
 import { GONE_RE } from './review.js';
 import { zipStore } from '../src/common/zip.js';
-import { runSources, thumbPath, sourceFull } from './sources.js';
-import { baseName } from '../src/common/sources.js';
+import { runSources, thumbPath, sourceFull, SOURCE_FILES } from './sources.js';
+import { baseName, teaFolders, teaFolderFor, teaElements, unpackVec } from '../src/common/sources.js';
 import {
   claimBody, evidenceBody, rightsBody, htmlPage, wordDoc, readmeText, folderName, profileGaps, docSlot, WB_FORM,
 } from '../src/common/wb-claims.js';
@@ -137,15 +137,45 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
 
 // Подобранные исходники продавца: копия файла в папку «исходники» (для PSD — ещё превью JPG) и миниатюра для «Доказательств».
 const COPY_MAX = 60e6;
+// Картинка файла из папки исходников для PDF: миниатюра указателя (600 точек), без неё — сам JPG/PNG до 8 МБ.
+const imgCache = new Map();
+function sourceImg(rel, srcDir) {
+  if (imgCache.has(rel)) return imgCache.get(rel);
+  const thumb = thumbPath(rel);
+  const full = sourceFull(rel, srcDir);
+  let v = '';
+  try {
+    if (existsSync(thumb)) v = `data:image/jpeg;base64,${readFileSync(thumb).toString('base64')}`;
+    else if (/\.(jpe?g|png)$/i.test(full) && existsSync(full) && statSync(full).size < 8e6) v = `data:image/${/png$/i.test(full) ? 'png' : 'jpeg'};base64,${readFileSync(full).toString('base64')}`;
+  } catch { /* недоступен */ }
+  imgCache.set(rel, v);
+  return v;
+}
+const readJsonFile = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
+// Элементы дизайна из папки «Исходники» товара (06.12.2026, Марк): папка товара — та, где лежит подобранный готовый макет,
+// иначе — по названию карточки. Самые похожие на фото продавца элементы — первыми (по отпечаткам нейросети), до 9 штук.
+function attachTea(g, srcDir) {
+  const idx = readJsonFile(SOURCE_FILES.index, {});
+  const files = idx.files || {};
+  const folders = teaFolders(Object.keys(files));
+  if (!folders.length) return;
+  const copies = readJsonFile(SOURCE_FILES.copies, {});
+  for (const x of g.items) {
+    const folder = teaFolderFor(folders, { sourceRel: x.source?.rel || '', titles: [x.title, x.mineLabel, x.originalTitle].filter(Boolean) });
+    if (!folder) continue;
+    const vec = x.theirs && copies[x.theirs] ? unpackVec(copies[x.theirs]) : null;
+    const elements = teaElements(files, folder, { vec }).map((e) => ({ ...e, img: sourceImg(e.rel, srcDir) })).filter((e) => e.img);
+    if (elements.length) x.tea = { name: folder.name, how: folder.how, elements };
+  }
+}
 function attachSources(g, dir, srcDir) {
   const used = new Set();
+  try { attachTea(g, srcDir); } catch { /* без элементов — «права-исходники» по готовым макетам */ }
   for (const x of g.items) {
     if (!x.source?.rel) continue;
     const full = sourceFull(x.source.rel, srcDir);
     const thumb = thumbPath(x.source.rel);
-    // Для «права-исходники.pdf» нужна чёткая картинка (там увеличенные фрагменты): JPG/PNG до 8 МБ — сам файл, иначе миниатюра.
-    if (/\.(jpe?g|png)$/i.test(full) && existsSync(full) && statSync(full).size < 8e6) x.source.img = `data:image/${/png$/i.test(full) ? 'png' : 'jpeg'};base64,${readFileSync(full).toString('base64')}`;
-    else if (existsSync(thumb)) x.source.img = `data:image/jpeg;base64,${readFileSync(thumb).toString('base64')}`;
+    x.source.img = sourceImg(x.source.rel, srcDir);
     // Дата последнего изменения файла (06.12.2026: SHA-256 и размер убраны — Марк: «для ВБ это ничего не значит»).
     try { x.source.modified = new Date(statSync(full).mtimeMs).toISOString(); } catch { /* файла нет — останутся имя и дата из указателя */ }
     if (used.has(full)) continue;

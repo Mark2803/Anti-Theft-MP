@@ -161,3 +161,24 @@ test('подборы: робот не перетирает выбор Марка
   assert.equal(pickSource(st.wb1).confirmed, true);
   assert.throws(() => chooseSource(st, 'wb9', { confirm: true }), /не подбирали/);
 });
+
+test('папка товара и элементы из «Исходников»: по готовому макету, по названию, самые похожие первыми', async () => {
+  const { teaFolders, teaFolderFor, teaElements, packVec } = await import('../src/common/sources.js');
+  const files = {
+    'Карточки товара\\Ай Тиа\\Смола ГАБА\\Карточки\\Смола Габы Титул 10.png': { date: '2025-07-18' },
+    'Карточки товара\\Ай Тиа\\Смола ГАБА\\Исходники\\Китай.png': { date: '2025-07-01', e: packVec([0, 1]) },
+    'Карточки товара\\Ай Тиа\\Смола ГАБА\\Исходники\\Smola GABA 1.png': { date: '2025-07-02', e: packVec([1, 0]) },
+    'Карточки товара\\Ай Тиа\\Смола ГАБА\\Исходники\\битый.png': { err: 'не открылась' },
+    'Карточки товара\\Ай Тиа\\Шу пуэр\\Исходники\\a.png': { date: '2024-01-01' },
+  };
+  const folders = teaFolders(Object.keys(files));
+  assert.deepEqual(folders.map((f) => f.name).sort(), ['Смола ГАБА', 'Шу пуэр']);
+  const byMaket = teaFolderFor(folders, { sourceRel: 'Карточки товара\\Ай Тиа\\Смола ГАБА\\Карточки\\Смола Габы Титул 10.png' });
+  assert.equal(byMaket.name, 'Смола ГАБА'); assert.equal(byMaket.how, 'папка макета');
+  assert.equal(teaFolderFor(folders, { titles: ['Чай смола габы прессованная, 10 порций'] }).name, 'Смола ГАБА');
+  assert.equal(teaFolderFor(folders, { titles: ['Пуэр шу 100 г'] }).name, 'Шу пуэр');
+  assert.equal(teaFolderFor(folders, { titles: ['Пуэр выдержанный'] }), null);
+  // По дате создания; с отпечатком фото продавца — самый похожий первым; битые файлы не берём.
+  assert.deepEqual(teaElements(files, byMaket).map((e) => e.rel.split('\\').pop()), ['Китай.png', 'Smola GABA 1.png']);
+  assert.deepEqual(teaElements(files, byMaket, { vec: [1, 0] }).map((e) => e.rel.split('\\').pop()), ['Smola GABA 1.png', 'Китай.png']);
+});

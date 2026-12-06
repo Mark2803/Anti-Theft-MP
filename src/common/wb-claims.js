@@ -178,17 +178,17 @@ ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .claim .sign-slot { height: 16mm; }
 .claim .date { align-self: end; padding-bottom: 1mm; }
 .claim .seal { margin-top: 2mm; }
-/* Права-исходники: исходник рядом с фото продавца и совпадающие фрагменты крупно (06.12.2026) */
+/* Права-исходники: фото продавца и элементы из папки «Исходники» товара (06.12.2026) */
 .src-block { page-break-inside: avoid; border: 1px solid #555; padding: 3mm; margin: 0 0 4mm; }
 .src-block h4 { font-size: 11.5pt; margin: 0 0 1.5mm; }
+.src-block figure { margin: 0; }
+.src-block figcaption { font-size: 8.5pt; color: #333; margin-top: 0.6mm; line-height: 1.2; }
 .src-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin: 2mm 0; }
-.src-pair figure { margin: 0; }
 .src-pair img { width: 100%; height: 62mm; object-fit: contain; background: #fff; border: 1px solid #ccc; display: block; }
-.src-pair figcaption, .frag figcaption { font-size: 9pt; color: #333; margin-top: 0.8mm; }
-.frags { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; margin-top: 1mm; }
-.frag { margin: 0; }
-.frag .two { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm; }
-.frag .crop { height: 26mm; border: 1px solid #ccc; background-repeat: no-repeat; background-color: #fff; background-size: 260% auto; }
+.tea-grid { display: grid; grid-template-columns: 52mm 1fr; gap: 4mm; margin: 2mm 0; align-items: start; }
+.tea-grid .seller img { width: 100%; height: 70mm; object-fit: contain; background: #fff; border: 1px solid #ccc; display: block; }
+.els { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.5mm; }
+.els img { width: 100%; height: 38mm; object-fit: contain; background: #f4f4f4; border: 1px solid #ccc; display: block; }
 `;
 
 // Место для факсимиле: внутренняя ссылка на саму себя. В PDF от Chrome это аннотация с координатами — по ней робот
@@ -274,72 +274,72 @@ export function evidenceBody(g, p, day) {
 </section>`;
 }
 
-// Подтверждение права по исходникам (05.12.2026; переделано 06.12.2026, Марк: «должны быть мои доказательства, что я автор:
-// исходники, элементы — плашки, иконки; процент сходства, SHA-256 и путь к файлу убрать»).
-// По каждому исходному файлу правообладателя (один файл — один блок, даже если он у продавца в нескольких карточках):
-// что это за файл (рабочий макет, фото с камеры…), когда создан по данным самого файла, в каких артикулах продавца он стоит,
-// исходник рядом с фото продавца, три совпадающих фрагмента крупно (верх — плашка-заголовок, середина — значки и надписи,
-// низ — бейджи) и другие версии этого макета в архиве правообладателя. Полные копии файлов — в папке «исходники».
-// item.source: { rel, date, camera, img, modified, versions: [{ rel, date }] }. Пусто — если исходников нет.
-const FRAGS = [
-  ['верх: плашка, заголовок', '50% 0%'],
-  ['середина: значки, надписи', '0% 50%'],
-  ['низ: бейджи, подписи', '100% 100%'],
-];
+// Подтверждение права по исходникам (05.12.2026; переделано 06.12.2026, Марк: «доказательства — элементы исходников: плашки, фото чая,
+// карта; процент сходства, SHA-256 и путь к файлу убрать»).
+// Главное доказательство авторства — исходные элементы дизайна из рабочей папки товара («<чай>\Исходники»): из них собран макет,
+// продавцу их взять неоткуда. Блок — на каждый товар (папку чая), даже если он у продавца в нескольких карточках:
+// фото продавца слева, элементы из «Исходников» справа (с датой создания по данным файла), ниже — готовый макет карточки
+// из архива правообладателя и его другие версии. Если папки «Исходники» у товара нет — блок по готовому макету (как раньше).
+// item.tea: { name, elements: [{ rel, date, img }] }; item.source: { rel, date, camera, img, modified, versions: [{ rel, date }] }.
 export function sourceKind(rel, camera) {
   const ext = String(rel || '').split('.').pop().toLowerCase();
   if (ext === 'psd' || ext === 'psb') return 'рабочий файл макета Photoshop (со слоями)';
   if (ext === 'ai' || ext === 'eps') return 'рабочий файл макета Illustrator';
-  if (ext === 'fig') return 'макет Figma';
   if (['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'orf', 'rw2'].includes(ext)) return 'исходная фотография с камеры (RAW)';
   if (camera) return 'исходная фотография с камеры';
-  return 'изображение из рабочего архива макетов';
+  return 'файл из рабочего архива макетов';
 }
 export function rightsBody(g, p, day) {
-  const items = g.items.filter((x) => x.source?.rel);
+  const items = g.items.filter((x) => x.source?.rel || x.tea?.elements?.length);
   if (!items.length) return '';
-  // Один исходник — один блок.
+  const date = (d) => (d ? `${esc(ru(String(d).slice(0, 10)))}${String(d).length > 10 ? ` ${esc(String(d).slice(11, 16))}` : ''}` : '');
+  // Один товар (папка чая) — один блок; без папки — один готовый макет — один блок.
   const by = new Map();
   for (const x of items) {
-    const b = by.get(x.source.rel) || { s: x.source, items: [] };
+    const k = x.tea?.elements?.length ? `tea:${x.tea.name}` : `src:${x.source.rel}`;
+    const b = by.get(k) || { tea: x.tea?.elements?.length ? x.tea : null, srcs: new Map(), items: [] };
     b.items.push(x);
-    by.set(x.source.rel, b);
+    if (x.source?.rel) b.srcs.set(x.source.rel, x.source);
+    by.set(k, b);
   }
-  const blocks = [...by.values()];
-  // Картинки — классами (одна картинка в документе один раз, а фрагменты — её же части).
-  const css = blocks.map((b, i) => [
-    b.s.img ? `.s${i}{background-image:url("${b.s.img}")}` : '',
-    b.items[0].theirs ? `.t${i}{background-image:url("${esc(b.items[0].theirs)}")}` : '',
-  ].join('')).join('');
-  const date = (d) => (d ? `${esc(ru(String(d).slice(0, 10)))}${String(d).length > 10 ? ` ${esc(String(d).slice(11, 16))}` : ''}` : '');
-  const html = blocks.map((b, i) => {
-    const s = b.s;
-    const facts = [
-      `Вид файла: ${esc(sourceKind(s.rel, s.camera))}`,
-      s.date ? `создан (по данным самого файла): ${date(s.date)}` : '',
-      s.camera ? `камера: ${esc(s.camera)}` : '',
-      s.modified ? `последнее изменение: ${date(s.modified)}` : '',
-    ].filter(Boolean).join('; ');
-    const versions = (s.versions || []).filter((v) => v.rel && v.rel !== s.rel);
-    const frags = s.img && b.items[0].theirs ? `<p class="small"><b>Совпадающие элементы</b> (слева — исходник правообладателя, справа — карточка продавца, увеличено):</p>
-      <div class="frags">${FRAGS.map(([t, pos]) => `<figure class="frag"><div class="two"><div class="crop s${i}" style="background-position:${pos}"></div><div class="crop t${i}" style="background-position:${pos}"></div></div><figcaption>${t}</figcaption></figure>`).join('')}</div>` : '';
-    return `<div class="src-block">
-    <h4>Исходник ${i + 1}: «${esc(baseName(s.rel))}»</h4>
-    <p class="small">${facts}.<br>Использован продавцом в карточках: <b>${b.items.map((x) => esc(x.nm)).join(', ')}</b>.</p>
-    <div class="src-pair">
-      <figure>${s.img ? `<img src="${esc(s.img)}" alt="">` : ''}<figcaption>исходный файл правообладателя</figcaption></figure>
-      <figure>${b.items[0].theirs ? `<img src="${esc(b.items[0].theirs)}" alt="">` : ''}<figcaption>фото в карточке продавца, артикул ${esc(b.items[0].nm)}</figcaption></figure>
+  const fig = (img, cap, cls = '') => `<figure class="${cls}">${img ? `<img src="${esc(img)}" alt="">` : ''}<figcaption>${cap}</figcaption></figure>`;
+  const html = [...by.values()].map((b, i) => {
+    const first = b.items.find((x) => x.theirs) || b.items[0];
+    const srcs = [...b.srcs.values()];
+    const made = srcs.map((s) => {
+      const facts = [sourceKind(s.rel, s.camera), s.date ? `создан ${date(s.date)}` : '', s.camera ? `камера ${esc(s.camera)}` : ''].filter(Boolean).join(', ');
+      const versions = (s.versions || []).filter((v) => v.rel && v.rel !== s.rel);
+      return `«${esc(baseName(s.rel))}» — ${facts}${versions.length ? `; другие версии этого макета: ${versions.map((v) => `«${esc(baseName(v.rel))}»${v.date ? ` (${date(v.date)})` : ''}`).join(', ')}` : ''}`;
+    });
+    const nms = `Карточки продавца: <b>${b.items.map((x) => esc(x.nm)).join(', ')}</b>.`;
+    if (b.tea) {
+      return `<div class="src-block">
+    <h4>${i + 1}. «${esc(b.tea.name)}» — исходные элементы дизайна правообладателя</h4>
+    <p class="small">${nms} Элементы ниже взяты из рабочей папки этого товара в архиве правообладателя («${esc(b.tea.name)}» → «Исходники»):
+      из них собран макет карточки, который размещён у продавца.</p>
+    <div class="tea-grid">
+      ${fig(first.theirs, `фото в карточке продавца, артикул ${esc(first.nm)}`, 'seller')}
+      <div class="els">${b.tea.elements.map((e, k) => fig(e.img, `элемент ${k + 1}${e.date ? `, создан ${date(e.date)}` : ''}`)).join('')}</div>
     </div>
-    ${frags}
-    ${versions.length ? `<p class="small">Другие версии этого макета в архиве правообладателя (подтверждают ход работы над ним): ${versions.map((v) => `«${esc(baseName(v.rel))}»${v.date ? ` — ${date(v.date)}` : ''}`).join('; ')}.</p>` : ''}
+    ${made.length ? `<p class="small">Готовый макет карточки в архиве правообладателя: ${made.join('; ')}.</p>` : ''}
+  </div>`;
+    }
+    const s = srcs[0];
+    return `<div class="src-block">
+    <h4>${i + 1}. Готовый макет «${esc(baseName(s.rel))}»</h4>
+    <p class="small">${nms} ${made[0]}.</p>
+    <div class="src-pair">
+      ${fig(s.img, 'исходный файл правообладателя')}
+      ${fig(first.theirs, `фото в карточке продавца, артикул ${esc(first.nm)}`)}
+    </div>
   </div>`;
   }).join('');
-  return `<section class="doc"><style>${css}</style>
-  <h3>Подтверждение исключительного права: исходные файлы правообладателя</h3>
+  return `<section class="doc">
+  <h3>Подтверждение исключительного права: исходные материалы правообладателя</h3>
   <p class="small">Правообладатель: <b>${esc(p.holder || '—')}</b>. Продавец: ${esc(g.name)}${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Дата составления: ${esc(ru(day))}.
-  Изображения в карточках продавца созданы правообладателем. Ниже — исходные файлы из рабочего архива правообладателя
-  (макеты, фотографии) с датой создания по данным самих файлов, рядом — фото продавца и совпадающие элементы дизайна крупно.
-  Копии исходных файлов приложены к обращению; оригиналы в полном размере хранятся у правообладателя и будут предоставлены по запросу.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
+  Изображения в карточках продавца созданы правообладателем. Ниже по каждому товару — исходные элементы дизайна и готовые макеты
+  из рабочего архива правообладателя с датой создания по данным самих файлов. Оригиналы в полном размере хранятся у правообладателя
+  и будут предоставлены по запросу.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
   ${html}
   ${signBlock('rights', g, p, '')}
 </section>`;

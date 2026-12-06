@@ -162,21 +162,28 @@ test('доказательства: колонка «Исходник» с фа�
   assert.equal(normalizeProfile({}).sourcesDir, 'G:\\Мой диск\\Чайный Мастер\\Фирменый стиль');
 });
 
-test('права по исходникам: блок на исходник, дата, фрагменты, версии; без процента, SHA-256 и пути', () => {
+test('права по исходникам: элементы из «Исходников» товара рядом с фото продавца; без процента, SHA-256 и пути', () => {
   const src = { rel: 'Пуэр\\Обложки\\обложка.psd', score: 88, date: '2023-11-02 09:15', modified: '2024-01-10T10:00:00Z', sha256: 'ab'.repeat(32), img: 'data:image/jpeg;base64,AAA',
     versions: [{ rel: 'Пуэр\\Обложки\\обложка v2.psd', date: '2023-10-30 18:00' }] };
+  const tea = { name: 'Смола ГАБА', elements: [{ rel: 'Чай\\Смола ГАБА\\Исходники\\Китай.png', date: '2025-07-01 10:00', img: 'data:image/jpeg;base64,BBB' }, { rel: 'Чай\\Смола ГАБА\\Исходники\\Smola GABA 1.png', date: '', img: 'data:image/jpeg;base64,CCC' }] };
   const { groups } = claimGroups({ a: wb(123456), b: wb(234567), c: wb(345678) }, new Set(), (sku) => (sku === 'wb234567' ? null : src));
+  for (const x of groups[0].items) if (x.source) x.tea = tea;
   const html = rightsBody(groups[0], normalizeProfile({ holder: 'ИП Тест', signer: 'Тест Т.Т.', rightDoc: 'договор № 5' }), '2026-12-05');
   assert.match(html, /Подтверждение исключительного права/);
-  assert.match(html, /рабочий файл макета Photoshop/);
-  assert.match(html, /создан \(по данным самого файла\): 02\.11\.2023 09:15/);
-  // Один исходник у двух артикулов — один блок.
+  // Один товар у двух артикулов — один блок с элементами.
   assert.equal((html.match(/class="src-block"/g) || []).length, 1);
-  assert.match(html, /Использован продавцом в карточках: <b>(123456, 345678|345678, 123456)<\/b>/);
-  assert.equal((html.match(/class="frag"/g) || []).length, 3);
-  assert.match(html, /«обложка v2\.psd» — 30\.10\.2023 18:00/);
+  assert.match(html, /«Смола ГАБА» — исходные элементы дизайна/);
+  assert.match(html, /элемент 1, создан 01\.07\.2025 10:00/);
+  assert.match(html, /элемент 2</);
+  assert.doesNotMatch(html, /Китай\.png|Smola GABA/); // имена файлов-элементов не показываем
+  assert.match(html, /Карточки продавца: <b>(123456, 345678|345678, 123456)<\/b>/);
+  assert.match(html, /рабочий файл макета Photoshop \(со слоями\), создан 02\.11\.2023 09:15/);
+  assert.match(html, /«обложка v2\.psd» \(30\.10\.2023 18:00\)/);
   assert.match(html, /договор № 5/);
-  assert.doesNotMatch(html, /SHA-256|88 %|Обложки\\/);
-  assert.doesNotMatch(html, /234567/); // без исходника — не в этом документе
+  assert.doesNotMatch(html, /SHA-256|88 %|Обложки\\|Исходники\\/);
+  assert.doesNotMatch(html, /234567/); // ни исходника, ни папки товара — не в этом документе
+  // Без папки «Исходники» — блок по готовому макету.
+  const only = rightsBody(claimGroups({ a: wb(123456) }, new Set(), () => src).groups[0], normalizeProfile({}), '2026-12-05');
+  assert.match(only, /Готовый макет «обложка\.psd»/);
   assert.equal(rightsBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-05'), '');
 });
