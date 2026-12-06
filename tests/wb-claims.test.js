@@ -197,3 +197,11 @@ test('права-исходники: плашки из папки «Иконки
   assert.match(html, /плашка 2/);
   assert.doesNotMatch(html, /Девушка йог|ГАМК\.png/);
 });
+
+test('форма ВБ: сверка продавца по тому, что ВБ показал после артикулов', async () => {
+  const { sellerMatches } = await import('../pc/wb-claims.js');
+  assert.equal(sellerMatches('ООО "РИТЕЙЛ АГРЕГАТОР" ИНН: 9707019891 ArtFox STUDY 250060380', 'Альфа Дом Премиум'), false);
+  assert.equal(sellerMatches('ИП Иванов ИНН: 1 Альфа Дом Премиум 2087089068', 'Альфа дом премиум'), true);
+  assert.equal(sellerMatches('«Чай-Ёлка» 123', 'Чай-Елка'), true);
+  assert.equal(sellerMatches('', 'Альфа'), false);
+});

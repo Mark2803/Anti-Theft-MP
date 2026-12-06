@@ -328,6 +328,13 @@ export async function recheckKnown({ call, chromePath, profileDir, state, log = 
 
 // --- Заполнение формы ВБ ---
 
+// Совпадает ли магазин, который ВБ показал в форме, с продавцом жалобы (без регистра, кавычек, «ё»).
+export function sellerMatches(shown, name) {
+  const norm = (x) => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"'`]/g, '').replace(/\s+/g, ' ').trim();
+  const n = norm(name);
+  return Boolean(n) && norm(shown).includes(n);
+}
+
 // Полоса поверх формы ВБ (в странице).
 function banner({ text, color }) {
   let el = document.getElementById('antivor-claim');
@@ -595,6 +602,11 @@ export class ClaimFiller {
       this.step(`артикулы (${nms.length})`);
       const okNms = await this.addArticles(nms);
       if (okNms < nms.length) miss.push(`артикулы: введено ${okNms} из ${nms.length} — проверьте список (файл «артикулы.txt» в папке продавца)`);
+      // Сверка продавца (06.12.2026, Марк: «по номеру ВБ выдаёт совсем другого продавца»): после артикулов ВБ сам показывает,
+      // чьи это товары (юрлицо, ИНН, магазин). Магазин должен быть тот, на кого жалоба, — иначе по-настоящему не отправляем.
+      const who = await this.sellerShown();
+      if (!sellerMatches(who, entry.name)) miss.push(`продавец в форме не тот: ВБ показал «${who.slice(0, 120) || 'ничего'}», а жалоба на «${entry.name}» — проверьте артикулы`);
+      else await this.show(`продавец в форме совпал: «${entry.name}»`);
       await this.clickButton('Продолжить').catch(() => miss.push('кнопка «Продолжить» на шаге «Продавец и товары»'));
       await sleep(1500);
 
@@ -646,6 +658,17 @@ export class ClaimFiller {
     await this.say(`АНТИВОР: «${entry.name}» отправлено${ticket ? `, обращение № ${ticket}` : ''}. Отмечено «Подано».`, '#1b6b3a');
     this.step(`«${entry.name}»: отправлено, отмечено «Подано»`);
     return this.status();
+  }
+
+  // Текст блока продавца на шаге «Продавец и товары» (юрлицо, ИНН, название магазина — их показывает ВБ по артикулам).
+  async sellerShown() {
+    return this.page.evaluate(() => {
+      const t = document.body?.innerText || '';
+      const i = t.search(/Спорные артикулы/);
+      const part = i >= 0 ? t.slice(i) : t;
+      const j = part.search(/\n\s*(Назад|Продолжить)\s*\n/);
+      return (j > 0 ? part.slice(0, j) : part).replace(/Спорные артикулы|В одном обращении[^\n]*|Добавить вручную|Загрузить Excel|Артикул продавца|Добавить|Очистить все|Вы уже добавили этот артикул/g, ' ').replace(/\s+/g, ' ').trim();
+    }).catch(() => '');
   }
 
   // Шаг «Продавец и товары»: поле артикула → ввод → Enter / «Ок». Возвращает, сколько артикулов видно на странице.
