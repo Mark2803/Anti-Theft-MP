@@ -450,7 +450,7 @@ export class ClaimFiller {
       const nms = (entry.nms || []).filter((x) => /^\d{5,12}$/.test(x));
       if (!nms.length) throw new Error('У продавца нет артикулов');
       if (!profile.email) throw new Error('Не указан e-mail в «Данных для претензии» — в форме ВБ он обязателен');
-      if (mode !== 'manual' && !(entry.status === 'signed' || (entry.status === 'filled' && entry.signedAt))) throw new Error('отправляются только подписанные документы (этап 5)');
+      if (mode !== 'manual' && !(entry.status === 'signed' || (entry.status === 'filled' && entry.signedAt))) throw new Error('отправляются только подписанные документы (этап 6 — сначала «Подписать»)');
       const files = {
         claim: entry.folder ? signedScan(entry.folder) : '',
         evidence: entry.folder && existsSync(path.join(entry.folder, 'доказательства.pdf')) ? path.join(entry.folder, 'доказательства.pdf') : '',

@@ -1,0 +1,34 @@
+// Проверка страницы (06.12.2026, шесть плашек этапов жалоб ВБ): разметка и app.js не разошлись.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const js = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+
+test('каждый #id, который ищет app.js, есть в index.html', () => {
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  // id, которые app.js создаёт сам (в innerHTML)
+  const made = new Set([...js.matchAll(/id="([^"$]+)"/g)].map((m) => m[1]));
+  const missing = [...new Set([...js.matchAll(/\$\('#([\w-]+)/g)].map((m) => m[1]))].filter((id) => !ids.has(id) && !made.has(id));
+  assert.deepEqual(missing, []);
+});
+
+test('жалобы ВБ: шесть сворачиваемых этапов по порядку, «Проверено ✓» на этапе 5 открыт сразу', () => {
+  const block = html.slice(html.indexOf('id="claims"'), html.indexOf('box finds'));
+  const stages = [...block.matchAll(/<details class="stage" data-stage="(\w+)"( open)?>\s*<summary><span class="n">(\d)<\/span><span class="s-title">([^<]+)</g)];
+  assert.deepEqual(stages.map((m) => m[1]), ['setup', 'search', 'review', 'prepare', 'check', 'send']);
+  assert.deepEqual(stages.map((m) => m[3]), ['1', '2', '3', '4', '5', '6']);
+  assert.equal(stages[0][4], 'Настройка');
+  assert.ok(stages[4][2], 'этап 5 открыт по умолчанию');
+  assert.match(block.slice(block.indexOf('data-stage="check"'), block.indexOf('data-stage="send"')), /id="cl-check-rows"/);
+  // Все поля настройки — на этапе 1: данные претензии, папка исходников, файл подписи.
+  const setup = block.slice(block.indexOf('data-stage="setup"'), block.indexOf('data-stage="search"'));
+  for (const id of ['cl-profile', 'cl-sign-form', 'cl-sign-auto']) assert.match(setup, new RegExp(`id="${id}"`));
+  assert.match(setup, /name="sourcesDir"/);
+  // Подпись и отправка — на этапе 6, «пробный прогон» и «по-настоящему» на месте.
+  const send = block.slice(block.indexOf('data-stage="send"'));
+  for (const id of ['cl-sign-run', 'cl-send-run']) assert.match(send, new RegExp(`id="${id}"`));
+  assert.match(send, /value="dry"/); assert.match(send, /value="live"/);
+  assert.match(js, /'Проверено ✓', 'blue big'/);
+});

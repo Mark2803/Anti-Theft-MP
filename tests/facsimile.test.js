@@ -129,10 +129,16 @@ test('шесть этапов: сколько ждёт на каждом', () =>
     c: { key: 'c', status: 'signed', nms: [] }, d: { key: 'd', status: 'filed', nms: [] },
   };
   const ready = [{ key: 'a', items: [{ nm: '2' }] }, { key: 'z', items: [{ nm: '9' }] }];
-  const st = claimStages(suspects, log, ready);
+  const st = claimStages(suspects, log, ready, ['e-mail']);
   assert.deepEqual(st.map((x) => x.n), [1, 2, 3, 4, 5, 6]);
-  assert.deepEqual(st.map((x) => x.wait), [0, 1, 1, 1, 1, 1]);
-  assert.match(st[0].info, /3/);
+  assert.deepEqual(st.map((x) => x.id), ['setup', 'search', 'review', 'prepare', 'check', 'send']);
+  // настройка: 1 пустое поле; поиск; Y/N: 1 новая; документы: продавец z; проверка: a; подпись и отправка: b (подписать) + c (отправить)
+  assert.deepEqual(st.map((x) => x.wait), [1, 0, 1, 1, 1, 2]);
+  assert.match(st[0].info, /e-mail/);
+  assert.match(st[1].info, /3/);
+  // «Форма заполнена» без подписи (документы старой версии) — ждёт на проверке, а не на отправке.
+  const old = claimStages(suspects, { e: { key: 'e', status: 'filled', nms: [] }, f: { key: 'f', status: 'filled', signedAt: '2026-12-06', nms: [] } }, []);
+  assert.equal(old[4].wait, 1); assert.equal(old[5].wait, 1);
 });
 
 test('робот подписи: папка продавца — претензия переименована, доказательства пересохранены, подпись.json', () => {

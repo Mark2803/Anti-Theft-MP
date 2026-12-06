@@ -510,8 +510,8 @@ const server = http.createServer(async (req, res) => {
             profile, gaps: profileGaps(profile), today: mskDate(),
             rows: claimRows(log, mskDate()),
             stats: claimStats(log, suspects),
-            // Шесть этапов (06.12.2026): сколько ждёт на каждом — для полосы этапов на вкладке ВБ.
-            stages: claimStages(suspects, log, groups),
+            // Шесть этапов (06.12.2026): сколько ждёт на каждом — для плашек этапов на вкладке ВБ.
+            stages: claimStages(suspects, log, groups, profileGaps(profile)),
             ready: groups.map((g) => ({ key: g.key, id: g.id, name: g.name, count: g.items.length })), noSeller,
           });
         }

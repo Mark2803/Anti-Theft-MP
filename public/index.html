@@ -104,122 +104,169 @@
     <div id="wb-runs" class="runs" hidden></div>
   </section>
 
-  <!-- Находки: общий список, на вкладке ВБ — только находки ВБ -->
+  <!-- Жалобы на продавцов ВБ: шесть этапов, у каждого своя плашка (06.12.2026, просьба Марка «каждый этап — своя сворачиваемая плашка») -->
   <section class="box" id="claims" data-mp-only="wb" hidden>
     <div class="box-head">
       <div>
         <h2>Жалобы на продавцов ВБ</h2>
-        <p class="sub">Одна жалоба — один продавец. В жалобы идут копии со статусом «Копия, жалобы нет» (после «Проверки глазами»).
-          Робот готовит претензию и доказательства, после вашей проверки ставит факсимильную подпись и отправляет пакет в форму ВБ
-          (пока включён «Пробный прогон» — заполняет форму и не нажимает «Отправить»). После «Подано» у продавца 10 дней на ответ.</p>
+        <p class="sub">Шесть этапов по порядку. Фиолетовая плашка — где сейчас работа: откройте её и нажмите главную кнопку.
+          Одна жалоба — один продавец. После «Подано» у продавца 10 дней на ответ.</p>
       </div>
       <div class="btns">
-        <button id="cl-prepare" class="blue" type="button">Подготовить документы на всех</button>
-        <a id="cl-zip" class="btn ghost" href="#" download>Скачать всё архивом</a>
-        <button id="cl-open" class="ghost" type="button">Открыть папку жалоб</button>
         <button id="claims-toggle" class="ghost" type="button" aria-expanded="true">Свернуть</button>
       </div>
     </div>
     <div id="claims-body">
-    <!-- Шесть этапов (06.12.2026, просьба Марка): где сейчас работа и что нажать -->
-    <ol id="cl-stages" class="stages"></ol>
-    <p class="hint">Для пробы начните с одного продавца: кнопка «Только этого (проба)». Подписать и отправить можно только то, что вы отметили «Проверено».</p>
-    <div id="cl-sign-box" class="stage-box" hidden>
-      <h3>Этап 5. Подпись (факсимиле)</h3>
-      <p class="hint">Укажите файл с картинкой подписи на этом компьютере (лучше PNG с прозрачным фоном; JPG на белом тоже подойдёт — белый фон робот уберёт).
-        Робот обрежет поля, подгонит подпись по размеру и вставит её на место подписи в претензию, доказательства и права-исходники, затем пересохранит файлы.
-        Подписываются только документы со статусом «Проверено».</p>
-      <form id="cl-sign-form" class="row-form">
-        <input name="signature" placeholder="C:\Users\…\Подпись.png" autocomplete="off" spellcheck="false">
-        <button class="ghost" type="submit">Сохранить путь</button>
-      </form>
-      <div class="sig-preview"><img id="cl-sign-img" alt="" hidden><span id="cl-sign-file" class="hint"></span></div>
-      <label class="check"><input type="checkbox" id="cl-sign-auto"> Подписывать сразу после «Проверено»</label>
-      <div class="btns">
-        <button id="cl-sign-run" class="blue" type="button">Подписать проверенные</button>
-        <button id="cl-sign-stop" class="red" type="button" hidden>Остановить</button>
-      </div>
-    </div>
-    <div id="cl-send-box" class="stage-box" hidden>
-      <h3>Этап 6. Отправка в форму ВБ</h3>
-      <p class="hint">Робот по очереди открывает форму обращения ВБ (окно Chrome, вход в кабинет — один раз), заполняет её, прикладывает подписанный пакет документов
-        и ставит галочку согласия.</p>
-      <div class="radios">
-        <label class="check"><input type="radio" name="cl-send-mode" value="dry"> <b>Пробный прогон</b> — заполнить всё и остановиться: «Отправить» подсвечена, но робот её не нажимает</label>
-        <label class="check"><input type="radio" name="cl-send-mode" value="live"> <b>По-настоящему</b> — нажать «Отправить» и отметить «Подано» (перед каждой отправкой спросит слово ОТПРАВИТЬ)</label>
-      </div>
-      <div class="btns">
-        <button id="cl-send-run" class="blue" type="button">Отправить подписанные в ВБ</button>
-        <button id="cl-send-stop" class="red" type="button" hidden>Остановить</button>
-      </div>
-    </div>
-    <p id="cl-ready" class="hint"></p>
-    <div id="cl-ready-list"></div>
+    <p id="cl-nopc" class="hint">Поиск, документы, подпись и отправка работают в окне «Антивор» на компьютере (ярлык на рабочем столе). Здесь — данные для претензии, «Проверено ✓» и журнал сроков.</p>
     <p id="cl-msg" class="note" hidden></p>
-    <p id="cl-nopc" class="hint">Документы и заполнение формы — в окне «Антивор» на компьютере (ярлык на рабочем столе). Здесь — данные для претензии и журнал сроков.</p>
-    <div id="cl-rows" class="runs"></div>
-    <details class="fold" id="cl-src-box">
-      <summary><span class="s-title">Исходники к копиям</span><span class="s-sub" id="cl-src-sub"></span></summary>
-      <p class="hint">Робот просматривает папку исходников (с подпапками) и к каждой копии подбирает 3 самых похожих файла той же нейросетью, что ищет копии.
-        Лучший (от 60 %) идёт в папку продавца («исходники») и в «Доказательства» с датой создания файла. Проверьте: «Подтвердить», выбрать другой из тройки,
-        указать свой файл или «Без исходника». Читаются JPG, PNG, WEBP и PSD (сохранённые с «Максимальной совместимостью»); макеты Figma, AI, CDR, TIFF —
-        экспортируйте в JPG/PNG в ту же папку.</p>
-      <div class="btns">
-        <button id="cl-src-run" class="ghost" type="button" hidden>Подобрать исходники заново</button>
-        <button id="cl-src-stop" class="red" type="button" hidden>Остановить</button>
-        <button id="cl-src-errors" class="ghost" type="button" hidden>Какие файлы не прочитались</button>
+
+    <!-- Этап 1. Настройка: все поля в одном месте -->
+    <details class="stage" data-stage="setup">
+      <summary><span class="n">1</span><span class="s-title">Настройка</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <div class="stage-body">
+        <ul id="st-setup-list" class="st-checks"></ul>
+        <form id="cl-profile" class="settings">
+          <fieldset class="group">
+            <legend>Правообладатель (кто жалуется)</legend>
+            <label>ФИО или наименование правообладателя<input name="holder" placeholder="ИП Иванов Иван Иванович"></label>
+            <div class="grid3">
+              <label>ИНН<input name="inn" inputmode="numeric"></label>
+              <label>ОГРН / ОГРНИП<input name="ogrn" inputmode="numeric"></label>
+              <label>Телефон<input name="phone" placeholder="79001234567"></label>
+            </div>
+            <label>Адрес<input name="address"></label>
+            <label>E-mail (обязателен в форме ВБ, продавец будет писать на него)<input name="email" type="email"></label>
+            <div class="grid3">
+              <label>Кто подписывает (ФИО)<input name="signer"></label>
+              <label>Должность<input name="position" placeholder="Индивидуальный предприниматель"></label>
+              <label class="check"><input type="checkbox" name="noSeal"> Печати нет (так и будет написано)</label>
+            </div>
+          </fieldset>
+          <fieldset class="group">
+            <legend>Текст претензии</legend>
+            <label>Документ, подтверждающий право (реквизиты)<input name="rightDoc" placeholder="договором № … от … с фотографом … и актом приёма-передачи от …"></label>
+            <label>На что право<input name="object"></label>
+            <label>В чём нарушение<textarea name="violation" rows="2"></textarea></label>
+            <label>Что требуете от продавца<textarea name="demand" rows="2"></textarea></label>
+            <label>Приложения (по одному в строке)<textarea name="attachments" rows="3"></textarea></label>
+          </fieldset>
+          <fieldset class="group">
+            <legend>Исходники</legend>
+            <label>Папка исходников на компьютере (со всеми подпапками)<input name="sourcesDir" placeholder="G:\Мой диск\Чайный Мастер\Фирменый стиль"></label>
+            <p class="hint">Впишите «-», чтобы не подбирать исходники совсем. Первый просмотр папки на Google Диске может занять время.</p>
+          </fieldset>
+          <div class="save-bar"><button type="submit" class="blue">Сохранить данные для претензии</button></div>
+        </form>
+        <div id="cl-sign-box" class="stage-box" hidden>
+          <h3>Подпись (факсимиле)</h3>
+          <p class="hint">Файл с картинкой подписи на этом компьютере (PNG с прозрачным фоном или JPG на белом — фон робот уберёт).</p>
+          <form id="cl-sign-form" class="row-form">
+            <input name="signature" placeholder="C:\Users\…\Подпись.png" autocomplete="off" spellcheck="false">
+            <button class="blue" type="submit">Сохранить путь</button>
+          </form>
+          <div class="sig-preview"><img id="cl-sign-img" alt="" hidden><span id="cl-sign-file" class="hint"></span></div>
+          <label class="check"><input type="checkbox" id="cl-sign-auto"> Подписывать сразу после «Проверено ✓»</label>
+        </div>
+        <div class="row">
+          <button id="cl-open" class="ghost" type="button">Открыть папку жалоб</button>
+          <span class="hint">Договоры и выписку ЕГРИП положите один раз в папки «Документы на права» и «Полномочия» — робот приложит их ко всем жалобам.</span>
+        </div>
       </div>
-      <p id="cl-src-last" class="note" hidden></p>
-      <div id="cl-src"></div>
     </details>
+
+    <!-- Этап 2. Поиск копий -->
+    <details class="stage" data-stage="search">
+      <summary><span class="n">2</span><span class="s-title">Поиск копий</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <div class="stage-body">
+        <div class="row">
+          <button id="st-scan" class="blue big" type="button">Искать копии на ВБ</button>
+          <button id="st-scan-more" class="ghost" type="button">Журнал, расписание, настройки поиска</button>
+        </div>
+        <p class="hint" id="st-scan-hint">Робот загружает ваши фото в поиск по фото ВБ и сверяет выдачу нейросетью. Найденное попадает в «Находки» → «Проверить».</p>
+      </div>
+    </details>
+
+    <!-- Этап 3. Ручной контроль Y / N -->
+    <details class="stage" data-stage="review">
+      <summary><span class="n">3</span><span class="s-title">Ручной контроль (Y / N)</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <div class="stage-body">
+        <div class="row">
+          <button id="st-review" class="blue big" type="button">Проверить глазами</button>
+        </div>
+        <p class="hint">Откроется окно Chrome с карточками по очереди: <kbd>Y</kbd> — копия, <kbd>N</kbd> — не копия, <kbd>←</kbd> — назад, <kbd>Esc</kbd> — закончить.
+          В жалобы идут только отмеченные «копия».</p>
+      </div>
+    </details>
+
+    <!-- Этап 4. Документы -->
+    <details class="stage" data-stage="prepare">
+      <summary><span class="n">4</span><span class="s-title">Документы</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <div class="stage-body">
+        <div class="row">
+          <button id="cl-prepare" class="blue big" type="button">Подготовить документы на всех</button>
+          <a id="cl-zip" class="btn ghost" href="#" download>Скачать всё архивом</a>
+        </div>
+        <p id="cl-ready" class="hint"></p>
+        <div id="cl-ready-list"></div>
+        <details class="fold" id="cl-src-box">
+          <summary><span class="s-title">Исходники к копиям</span><span class="s-sub" id="cl-src-sub"></span></summary>
+          <p class="hint">Робот подбирает к каждой копии 3 самых похожих файла из папки исходников; лучший (от 60 %) идёт в документы. Проверьте: «Подтвердить»,
+            другой из тройки, свой файл или «Без исходника». Читаются JPG, PNG, WEBP и PSD (с «Максимальной совместимостью»).</p>
+          <div class="btns">
+            <button id="cl-src-run" class="ghost" type="button" hidden>Подобрать исходники заново</button>
+            <button id="cl-src-stop" class="red" type="button" hidden>Остановить</button>
+            <button id="cl-src-errors" class="ghost" type="button" hidden>Какие файлы не прочитались</button>
+          </div>
+          <p id="cl-src-last" class="note" hidden></p>
+          <div id="cl-src"></div>
+        </details>
+      </div>
+    </details>
+
+    <!-- Этап 5. Проверка документов: кнопка «Проверено ✓» у каждого продавца -->
+    <details class="stage" data-stage="check" open>
+      <summary><span class="n">5</span><span class="s-title">Проверка документов</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <div class="stage-body">
+        <p class="hint">Откройте документы продавца, проверьте их и нажмите <b>«Проверено ✓»</b>. Подписать и отправить можно только проверенное.</p>
+        <div id="cl-check-rows" class="cl-cards"></div>
+      </div>
+    </details>
+
+    <!-- Этап 6. Подпись и отправка -->
+    <details class="stage" data-stage="send">
+      <summary><span class="n">6</span><span class="s-title">Подпись и отправка</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <div class="stage-body">
+        <div id="cl-send-box" class="stage-send" hidden>
+          <div class="row">
+            <button id="cl-sign-run" class="blue big" type="button">Подписать проверенные</button>
+            <button id="cl-sign-stop" class="red" type="button" hidden>Остановить</button>
+          </div>
+          <div class="radios">
+            <label class="check"><input type="radio" name="cl-send-mode" value="dry"> <b>Пробный прогон</b> — заполнить форму ВБ и остановиться, «Отправить» не нажимать</label>
+            <label class="check"><input type="radio" name="cl-send-mode" value="live"> <b>По-настоящему</b> — нажать «Отправить» и отметить «Подано» (спросит слово ОТПРАВИТЬ)</label>
+          </div>
+          <div class="row">
+            <button id="cl-send-run" class="blue big" type="button">Отправить подписанные в ВБ</button>
+            <button id="cl-send-stop" class="red" type="button" hidden>Остановить</button>
+          </div>
+        </div>
+        <div id="cl-send-rows" class="cl-cards"></div>
+        <details class="fold" id="cl-filed-box">
+          <summary><span class="s-title">Поданные жалобы и сроки ответа</span><span class="s-sub" id="cl-filed-sub"></span></summary>
+          <div id="cl-filed-rows"></div>
+        </details>
+      </div>
+    </details>
+
     <details class="fold" id="cl-stats-box">
       <summary><span class="s-title">Статистика жалоб</span><span class="s-sub" id="cl-stats-sub"></span></summary>
       <div class="btns">
         <a id="cl-stats-csv" class="btn ghost" href="api/ozon/wb-claims/stats.csv" download>Скачать статистику (Excel)</a>
-        <button id="cl-recheck" class="ghost" type="button">Перепроверить уже найденное (без нового поиска)</button>
+        <button id="cl-recheck" class="ghost" type="button">Перепроверить уже найденное</button>
         <button id="cl-recheck-stop" class="red" type="button" hidden>Остановить перепроверку</button>
       </div>
-      <p class="hint">Два сценария: «Запустить сейчас» в блоке «Робот Wildberries» — новый поиск копий; «Перепроверить уже найденное» — робот только открывает
-        карточки, на которые жалоба подана или которые вы подтвердили, и отмечает удалённые. Своего API у ВБ для чужих карточек и для статуса жалоб нет — поэтому через окно Chrome.</p>
+      <p class="hint">«Перепроверить» — робот без нового поиска открывает карточки с поданной жалобой и подтверждённые копии и отмечает удалённые.</p>
       <div id="cl-stats"></div>
-    </details>
-    <details class="fold">
-      <summary><span class="s-title">Данные для претензии</span><span class="s-sub" id="cl-gaps"></span></summary>
-      <form id="cl-profile" class="settings">
-        <fieldset class="group">
-          <legend>Правообладатель (кто жалуется)</legend>
-          <label>ФИО или наименование правообладателя<input name="holder" placeholder="ИП Иванов Иван Иванович"></label>
-          <div class="grid3">
-            <label>ИНН<input name="inn" inputmode="numeric"></label>
-            <label>ОГРН / ОГРНИП<input name="ogrn" inputmode="numeric"></label>
-            <label>Телефон<input name="phone" placeholder="79001234567"></label>
-          </div>
-          <label>Адрес<input name="address"></label>
-          <label>E-mail (обязателен в форме ВБ, продавец будет писать на него)<input name="email" type="email"></label>
-          <div class="grid3">
-            <label>Кто подписывает (ФИО)<input name="signer"></label>
-            <label>Должность<input name="position" placeholder="Индивидуальный предприниматель"></label>
-            <label class="check"><input type="checkbox" name="noSeal"> Печати нет (так и будет написано)</label>
-          </div>
-        </fieldset>
-        <fieldset class="group">
-          <legend>Текст претензии</legend>
-          <label>Документ, подтверждающий право (реквизиты)<input name="rightDoc" placeholder="договором № … от … с фотографом … и актом приёма-передачи от …"></label>
-          <label>На что право<input name="object"></label>
-          <label>В чём нарушение<textarea name="violation" rows="2"></textarea></label>
-          <label>Что требуете от продавца<textarea name="demand" rows="2"></textarea></label>
-          <label>Приложения (по одному в строке)<textarea name="attachments" rows="3"></textarea></label>
-          <p class="hint">Подпись робот не ставит: ВБ не принимает электронную подпись («сервис пока не может распознать»), нужна подпись ручкой на распечатке.
-            Документы на права и выписку ЕГРИП положите один раз в папки «Документы на права» и «Полномочия» внутри папки жалоб — робот прикрепит их ко всем жалобам.</p>
-        </fieldset>
-        <fieldset class="group">
-          <legend>Исходники</legend>
-          <label>Папка исходников на компьютере (со всеми подпапками)<input name="sourcesDir" placeholder="G:\Мой диск\Чайный Мастер\Фирменый стиль"></label>
-          <p class="hint">Первый просмотр папки на Google Диске может занять время: файлы «только в облаке» Диск скачивает. Дальше робот читает только новые и изменённые файлы.
-            Чтобы не подбирать исходники совсем — впишите «-».</p>
-        </fieldset>
-        <div class="save-bar"><button type="submit" class="blue">Сохранить данные для претензии</button></div>
-      </form>
     </details>
     </div>
   </section>
