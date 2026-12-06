@@ -725,10 +725,12 @@ function renderClaimRows() {
   const toPrep = (claims.ready || []).filter((g) => fresh(g) && !check.some((r) => r.key === g.key));
   const card4 = (r) => {
     const g = (claims.ready || []).find((x) => x.key === r.key);
-    const redo = PC && (old(r) || r.problem || (g && fresh(g)));
+    // «Подготовить заново» — у каждого продавца всегда (06.12.2026, Марк: «как сформировать документы только для одного продавца
+    // как тест?»): документы этого продавца собираются заново по новым правилам, остальные не трогаются.
+    const redo = PC;
     const main = old(r) ? '' : PC ? btn('view', r.key, 'Открыть и проверить', 'blue big') : `${btn('checked', r.key, 'Проверено ✓', 'blue big')}${btn('reject', r.key, 'Ошибки', 'red')}`;
     return `<div class="cl-card cl-${r.phase}">${who(r)}<div class="cl-docs">${dates(r)}${g && fresh(g) && !old(r) ? `<br><span class="note">Добавились артикулы (${g.count} вместо ${(r.nms || []).length}) — подготовьте заново.</span>` : ''}${!PC ? '<br><span class="hint">Документы открываются в окне «Антивор» на компьютере.</span>' : ''}</div>
-      <div class="cl-main">${main}${redo ? only(r.key, r.name, 'Подготовить заново', old(r) || r.problem ? 'blue' : 'ghost small') : ''}${folder(r)}</div></div>`;
+      <div class="cl-main">${main}${redo ? only(r.key, r.name, old(r) || r.problem || (g && fresh(g)) ? 'Подготовить заново' : 'Подготовить заново (только его)', old(r) || r.problem ? 'blue' : 'ghost small') : ''}${folder(r)}</div></div>`;
   };
   $('#cl-ready-list').innerHTML = [
     ...check.map(card4),
