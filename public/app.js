@@ -553,6 +553,18 @@ if (PC) {
     } catch (err) { toast(err.message); }
   });
 }
+// Блок жалоб можно свернуть (06.12.2026, просьба Марка), положение помнится, как у списка находок.
+function showClaimsBody() {
+  const open = localStorage.getItem('antivor-claims') !== 'closed';
+  $('#claims-body').hidden = !open;
+  $('#claims-toggle').textContent = open ? 'Свернуть' : 'Развернуть';
+  $('#claims-toggle').setAttribute('aria-expanded', String(open));
+}
+$('#claims-toggle').addEventListener('click', () => {
+  localStorage.setItem('antivor-claims', $('#claims-body').hidden ? 'open' : 'closed');
+  showClaimsBody();
+});
+showClaimsBody();
 // «Открыть папку жалоб» — и на сайте: ссылка antivor://claims открывает папку через приложение на компьютере.
 if (!PC) {
   $('#cl-ready-list').addEventListener('click', (e) => {
@@ -947,6 +959,7 @@ if (await login()) {
     history.replaceState(null, '', `${location.pathname}?k=${encodeURIComponent(KEY)}`);
     document.querySelector('[data-tab="wb"]')?.click();
     try { await loadClaims(); } catch { /* покажет блок с ошибкой */ }
+    if ($('#claims-body').hidden) { localStorage.setItem('antivor-claims', 'open'); showClaimsBody(); }
     $('#claims').scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (proba && PC) {
       const chip = [...document.querySelectorAll('#cl-ready-list [data-only]')].find((b) => b.dataset.only === proba);
