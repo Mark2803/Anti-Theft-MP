@@ -207,6 +207,7 @@
         <div class="row">
           <button id="cl-prepare" class="blue" type="button">Подготовить документы на всех</button>
           <a id="cl-zip" class="btn ghost" href="#" download>Скачать всё архивом</a>
+          <button id="cl-redo-missing" class="red" type="button" hidden>Подготовить заново всех без документов</button>
         </div>
         <p id="cl-ready" class="hint"></p>
         <div id="cl-ready-list" class="cl-cards"></div>
@@ -268,6 +269,7 @@
         <button class="ghost" type="button" id="cv-close" aria-label="Закрыть">✕</button>
       </div>
       <iframe id="cv-frame" title="Документ"></iframe>
+      <div id="cv-msg" class="viewer-msg" hidden></div>
       <div class="viewer-foot">
         <span class="hint" id="cv-hint">Просмотрите все документы (вкладки сверху). Всё верно — «Проверено ✓». Есть ошибки — «Ошибки» и коротко, что не так.</span>
         <form class="viewer-err" id="cv-err" hidden>

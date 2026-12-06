@@ -424,6 +424,7 @@ $('#wb-settings').addEventListener('submit', async (e) => {
 // --- Жалобы на продавцов ВБ (04.12.2026) ---
 let claims = null;
 const ruDay = (d) => (d ? String(d).split('-').reverse().join('.') : '—');
+let claimsMissing = new Set();
 async function loadClaims() {
   claims = await api('ozon/wb-claims');
   const f = $('#cl-profile');
@@ -448,6 +449,11 @@ async function loadClaims() {
     <td class="hint">${r.skus.map((x) => `<span title="${esc(x.stateText)}${x.lastCheckAt ? `, проверено ${ruDay(x.lastCheckAt)}` : ''}">${x.removed ? '✓' : '•'} ${esc(x.nm)}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table><p class="hint">✓ — карточки нет или фото заменили, • — карточка на месте (по последней проверке).</p>` : '';
   $('#cl-recheck').hidden = !PC;
   $('#cl-stats-csv').href = PC ? `api/ozon/wb-claims/stats.csv?k=${encodeURIComponent(KEY)}` : 'api/ozon/wb-claims/stats.csv';
+  // Документы, которых на компьютере уже нет (папку удалили или перенесли) — им «Подготовить заново».
+  if (PC) { try { claimsMissing = new Set((await api('pc/wb/claims/missing')).missing || []); } catch { claimsMissing = new Set(); } }
+  const lost = [...claimsMissing].filter((k) => claims.rows.some((r) => r.key === k));
+  $('#cl-redo-missing').hidden = !PC || !lost.length;
+  $('#cl-redo-missing').textContent = `Подготовить заново всех без документов (${lost.length})`;
   renderClaimRows();
   $('#cl-nopc').hidden = PC;
   $('#cl-prepare').hidden = !PC;
@@ -552,7 +558,7 @@ $('#claims-toggle').addEventListener('click', () => {
 showClaimsBody();
 // «Открыть папку жалоб» — и на сайте: ссылка antivor://claims открывает папку через приложение на компьютере.
 if (!PC) {
-  $('#cl-ready-list').addEventListener('click', (e) => {
+  $('#claims-body').addEventListener('click', (e) => {
     const b = e.target.closest('[data-only]'); if (!b) return;
     // Окно приложения откроется сразу на вкладке «Wildberries» и начнёт пробу на этого продавца.
     location.href = `antivor://proba/${encodeURIComponent(b.dataset.only)}`;
@@ -583,7 +589,7 @@ $('#claims-body').addEventListener('click', async (e) => {
       claimsWatch();
       return;
     }
-    if (act === 'folder') { await api('pc/wb/claims/open', { method: 'POST', body: JSON.stringify({ dir: row?.folder || '' }) }); return; }
+    if (act === 'folder') { await api('pc/wb/claims/open', { method: 'POST', body: JSON.stringify({ dir: row?.folder || '' }) }).catch((err) => toast(err.message, 8000)); return; }
     if (act === 'reprep') {
       // Документы старой версии (без места для подписи) — подготовить этого продавца заново.
       if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии (этап 1)'); return; }
@@ -647,10 +653,17 @@ if (PC) {
     if (claims?.gaps.length && !confirm(`Не заполнено: ${claims.gaps.join(', ')}. В претензии на этих местах будут пустые линии (можно дописать ручкой). Продолжить?`)) return;
     try { await api('pc/wb/claims/prepare', { method: 'POST', body: '{}' }); toast('Готовлю документы — папка откроется сама.'); claimsWatch(); } catch (err) { toast(err.message); }
   });
-  $('#cl-ready-list').addEventListener('click', async (e) => {
+  $('#claims-body').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-only]'); if (!b) return;
     if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
     try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: b.dataset.only }) }); toast('Готовлю документы только на этого продавца — для пробы.'); claimsWatch(); } catch (err) { toast(err.message); }
+  });
+  $('#cl-redo-missing').addEventListener('click', async () => {
+    const keys = [...claimsMissing].filter((k) => claims.rows.some((r) => r.key === k));
+    if (!keys.length) return;
+    if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
+    if (!confirm(`Подготовить заново документы ${keys.length} продавцов, у которых папки на компьютере нет? Им снова понадобится «Проверено» и подпись.`)) return;
+    try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: keys }) }); toast('Готовлю документы заново…'); claimsWatch(); } catch (err) { toast(err.message); }
   });
   $('#cl-recheck').addEventListener('click', async () => {
     if (!confirm('Перепроверить уже найденное на ВБ (поданные жалобы и подтверждённые копии)? Откроется окно Chrome, робот по очереди откроет карточки. Новый поиск не запускается.')) return;
@@ -713,9 +726,10 @@ function renderClaimRows() {
   const opened = new Set([...document.querySelectorAll('#claims .nms-fold[open]')].map((d) => d.dataset.key));
   const nms = (r) => ((r.nms || []).length ? `<details class="sub-fold nms-fold" data-key="${esc(r.key)}"${opened.has(r.key) ? ' open' : ''}><summary>Артикулы (${r.nms.length})</summary><p class="nms">${r.nms.map((n) => `<a href="https://www.wildberries.ru/catalog/${esc(n)}/detail.aspx" target="_blank" rel="noopener">${esc(n)}</a>`).join(' ')}</p></details>` : '');
   const old = (r) => r.status === 'filled' && !r.signedAt;
-  const who = (r, tag) => `<div class="cl-who"><b>${esc(r.name)}</b>${r.id ? ` <span class="hint">№ ${esc(r.id)}</span>` : ''}<br><span class="tag">${esc(tag || (old(r) ? 'Документы старой версии' : r.statusText))}</span>${r.problem ? `<br><span class="err">Ошибки: ${esc(r.problem)}</span>` : ''}${r.hint && !r.problem ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}${nms(r)}</div>`;
+  const who = (r, tag) => `<div class="cl-who"><b>${esc(r.name)}</b>${r.id ? ` <span class="hint">№ ${esc(r.id)}</span>` : ''}<br><span class="tag">${esc(tag || (old(r) ? 'Документы старой версии' : r.statusText))}</span>${lost(r) ? '<br><span class="err">Документов на компьютере нет (папку удалили или перенесли) — «Подготовить заново».</span>' : ''}${r.problem ? `<br><span class="err">Ошибки: ${esc(r.problem)}</span>` : ''}${r.hint && !r.problem ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}${nms(r)}</div>`;
   const dates = (r) => `<span class="hint">готово ${ruDay(r.preparedAt)}${r.checkedAt ? ` · проверено ${ruDay(r.checkedAt)}` : ''}${r.signedAt ? ` · подписано ${ruDay(r.signedAt)}` : ''}</span>`;
-  const folder = (r) => (r.folder && PC ? btn('folder', r.key, 'Папка продавца') : '');
+  const lost = (r) => PC && claimsMissing.has(r.key);
+  const folder = (r) => (r.folder && PC && !lost(r) ? btn('folder', r.key, 'Папка продавца') : '');
   const only = (key, name, t, cls) => `<button class="${cls}" type="button" data-only="${esc(key)}" data-name="${esc(name)}">${t}</button>`;
   const rows = claims.rows || [];
   const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
@@ -728,9 +742,9 @@ function renderClaimRows() {
     // «Подготовить заново» — у каждого продавца всегда (06.12.2026, Марк: «как сформировать документы только для одного продавца
     // как тест?»): документы этого продавца собираются заново по новым правилам, остальные не трогаются.
     const redo = PC;
-    const main = old(r) ? '' : PC ? btn('view', r.key, 'Открыть и проверить', 'blue big') : `${btn('checked', r.key, 'Проверено ✓', 'blue big')}${btn('reject', r.key, 'Ошибки', 'red')}`;
+    const main = old(r) || lost(r) ? '' : PC ? btn('view', r.key, 'Открыть и проверить', 'blue big') : `${btn('checked', r.key, 'Проверено ✓', 'blue big')}${btn('reject', r.key, 'Ошибки', 'red')}`;
     return `<div class="cl-card cl-${r.phase}">${who(r)}<div class="cl-docs">${dates(r)}${g && fresh(g) && !old(r) ? `<br><span class="note">Добавились артикулы (${g.count} вместо ${(r.nms || []).length}) — подготовьте заново.</span>` : ''}${!PC ? '<br><span class="hint">Документы открываются в окне «Антивор» на компьютере.</span>' : ''}</div>
-      <div class="cl-main">${main}${redo ? only(r.key, r.name, old(r) || r.problem || (g && fresh(g)) ? 'Подготовить заново' : 'Подготовить заново (только его)', old(r) || r.problem ? 'blue' : 'ghost small') : ''}${folder(r)}</div></div>`;
+      <div class="cl-main">${main}${redo ? only(r.key, r.name, old(r) || lost(r) || r.problem || (g && fresh(g)) ? 'Подготовить заново' : 'Подготовить заново (только его)', old(r) || lost(r) || r.problem ? 'blue' : 'ghost small') : ''}${folder(r)}</div></div>`;
   };
   $('#cl-ready-list').innerHTML = [
     ...check.map(card4),
@@ -741,13 +755,13 @@ function renderClaimRows() {
   const sign = rows.filter((r) => r.status === 'checked');
   $('#cl-sign-rows').innerHTML = sign.length ? `<details class="sub-fold" open><summary>Ждут подписи (${sign.length})</summary>${sign.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
     <div class="cl-docs">${dates(r)}</div>
-    <div class="cl-main">${PC ? btn('sign', r.key, 'Подписать', 'blue') : ''}${PC ? btn('look', r.key, 'Документы') : ''}${btn('unchecked', r.key, 'Снять «Проверено»')}</div></div>`).join('')}</details>`
+    <div class="cl-main">${lost(r) ? only(r.key, r.name, 'Подготовить заново', 'blue') : `${PC ? btn('sign', r.key, 'Подписать', 'blue') : ''}${PC ? btn('look', r.key, 'Документы') : ''}${btn('unchecked', r.key, 'Снять «Проверено»')}`}</div></div>`).join('')}</details>`
     : '<p class="hint">Здесь появятся продавцы после «Проверено ✓» на этапе 4.</p>';
   // Этап 6. Подписанные и заполненные формы.
   const send = rows.filter((r) => r.status === 'signed' || (r.status === 'filled' && r.signedAt));
   $('#cl-send-rows').innerHTML = send.length ? `<details class="sub-fold" open><summary>Ждут отправки (${send.length})</summary>${send.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
     <div class="cl-docs">${dates(r)}</div>
-    <div class="cl-main">${PC ? btn('fill', r.key, 'Заполнить форму ВБ') : ''}${btn('filed', r.key, 'Подано')}${PC ? btn('look', r.key, 'Документы') : ''}${btn('unchecked', r.key, 'Снять «Проверено»')}${folder(r)}</div></div>`).join('')}</details>`
+    <div class="cl-main">${lost(r) ? only(r.key, r.name, 'Подготовить заново', 'blue') : `${PC ? btn('fill', r.key, 'Заполнить форму ВБ') : ''}${btn('filed', r.key, 'Подано')}${PC ? btn('look', r.key, 'Документы') : ''}${btn('unchecked', r.key, 'Снять «Проверено»')}${folder(r)}`}</div></div>`).join('')}</details>`
     : '<p class="hint">Здесь появятся продавцы после подписи (этап 5).</p>';
   // Поданные — журнал сроков.
   const filed = rows.filter((r) => r.status === 'filed' || r.status === 'closed');
@@ -768,7 +782,7 @@ function openViewer(key, check) {
   $('#cv-name').textContent = r.name;
   $('#cv-sub').textContent = `${r.id ? `№ ${r.id} · ` : ''}${(r.nms || []).length} арт. · ${r.statusText}`;
   $('#cv-tabs').innerHTML = docsList.map(([f, t], i) => `<button type="button" role="tab" data-f="${esc(f)}" aria-pressed="${i === 0}">${t}</button>`).join('');
-  $('#cv-frame').src = pcLink('wb/claims/file', { key, f: docsList[0][0] });
+  showDoc(key, docsList[0][0]);
   $('#cv-acts').hidden = !check; $('#cv-hint').hidden = !check;
   $('#cv-err').hidden = true; $('#cv-err').reset();
   $('#cl-viewer').showModal();
@@ -776,9 +790,25 @@ function openViewer(key, check) {
 $('#cv-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-f]'); if (!b) return;
   for (const x of $('#cv-tabs').children) x.setAttribute('aria-pressed', String(x === b));
-  $('#cv-frame').src = pcLink('wb/claims/file', { key: viewKey, f: b.dataset.f });
+  showDoc(viewKey, b.dataset.f);
 });
-const closeViewer = () => { $('#cl-viewer').close(); $('#cv-frame').src = 'about:blank'; };
+// Документ в окне просмотра (06.12.2026, Марк: «серый экран»): сначала скачать файл; не PDF (файла нет, папку удалили) —
+// показать причину текстом вместо пустой рамки; PDF — в рамку как blob (Chrome рисует его своим просмотрщиком).
+let docUrl = '';
+async function showDoc(key, f) {
+  const fr = $('#cv-frame'); const msg = $('#cv-msg');
+  if (docUrl) { URL.revokeObjectURL(docUrl); docUrl = ''; }
+  fr.src = 'about:blank'; fr.hidden = true; msg.hidden = false; msg.textContent = 'Открываю документ…';
+  try {
+    const r = await fetch(pcLink('wb/claims/file', { key, f }), { cache: 'no-store' });
+    const blob = await r.blob();
+    if (!r.ok || !/pdf/i.test(r.headers.get('content-type') || '')) throw new Error((await blob.text()) || `Ошибка ${r.status}`);
+    if (viewKey !== key) return;
+    docUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    fr.src = docUrl; fr.hidden = false; msg.hidden = true;
+  } catch (err) { msg.textContent = String(err.message || err); }
+}
+const closeViewer = () => { $('#cl-viewer').close(); $('#cv-frame').src = 'about:blank'; if (docUrl) { URL.revokeObjectURL(docUrl); docUrl = ''; } };
 $('#cv-close').addEventListener('click', closeViewer);
 $('#cv-ok').addEventListener('click', async () => { try { await markChecked(viewKey); closeViewer(); await loadClaims(); await load(); } catch (err) { toast(err.message, 6000); } });
 // «Ошибки»: поле «что не так» прямо в окне просмотра.

@@ -328,8 +328,21 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/pc/wb/claims/prepare' && req.method === 'POST') {
       let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
       // only — один продавец (проба: «сначала на одного, посмотреть, как пройдёт»).
-      if (!startPrepare(cfg, String(b.only || ''))) return send(res, 409, { error: 'Документы уже готовятся' });
+      // only — ключ продавца или список (у кого документов на компьютере нет — «Подготовить заново всех без документов»).
+      const only = Array.isArray(b.only) ? b.only.map(String).filter(Boolean).slice(0, 500) : String(b.only || '');
+      if (!startPrepare(cfg, only)) return send(res, 409, { error: 'Документы уже готовятся' });
       return send(res, 200, claimsStatus());
+    }
+    // У каких продавцов документов на компьютере нет (06.12.2026, Марк: «папка продавца, документы — ошибки, ничего не отображается»):
+    // папку удалили или перенесли, а на сервере осталось «готово / подписано». Таким — «Подготовить заново».
+    if (p === '/api/pc/wb/claims/missing' && req.method === 'GET') {
+      try {
+        const st = await serverCall(cfg, '/api/ozon/wb-claims');
+        const missing = (st.rows || []).filter((r) => ['prepared', 'checked', 'signed', 'filled'].includes(r.status))
+          .filter((r) => !r.folder || !['претензия-для-подписи.pdf', 'претензия-подписана.pdf'].some((f) => existsSync(path.join(r.folder, f))))
+          .map((r) => r.key);
+        return send(res, 200, { missing });
+      } catch (e) { return send(res, 400, { error: e.message }); }
     }
     // Архив документов: всех готовых продавцов (без key) или одного (key=…).
     if (p === '/api/pc/wb/claims/zip' && req.method === 'GET') {
@@ -471,6 +484,7 @@ const server = http.createServer(async (req, res) => {
       if (!dir) return send(res, 200, { ok: openClaimsFolder(cfg), dir: claimsRoot(cfg) });
       // Только папки внутри папки жалоб.
       if (!path.resolve(dir).startsWith(path.resolve(claimsRoot(cfg)))) return send(res, 400, { error: 'Не та папка' });
+      if (!existsSync(dir)) return send(res, 404, { error: `Папки продавца на компьютере нет (удалена или перенесена): ${dir}. Нажмите «Подготовить заново» — робот сделает её снова.` });
       return send(res, 200, { ok: openFolder(dir) });
     }
     // «Проверка глазами».
