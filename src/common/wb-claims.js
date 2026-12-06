@@ -269,7 +269,7 @@ export function evidenceBody(g, p, day) {
   </tr>`).join('');
   return `<section class="doc">
   <h3>Приложение к претензии: фиксация нарушения</h3>
-  <p class="small">Продавец: <b>${esc(g.name)}</b>${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
+  <p class="small">Продавец: <b>${esc(g.name)}</b>${sellerRef(g)}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
   Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя${withSrc ? ' и исходный файл из архива правообладателя (дата создания — по данным файла)' : ''}.</p>
   <table class="ev${withSrc ? ' src' : ''}"><colgroup><col class="n"><col class="a"><col class="p"><col class="p">${withSrc ? '<col class="p">' : ''}</colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th>${withSrc ? '<th>Исходник</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>
   ${signBlock('evidence', g, p, `Сведения верны. Правообладатель: ${esc(p.holder || '—')}, ${esc(ru(day))}.`)}
@@ -284,6 +284,13 @@ export function evidenceBody(g, p, day) {
 // из архива правообладателя и его другие версии. Если папки «Исходники» у товара нет — блок по готовому макету (как раньше).
 // Плашки (06.12.2026): item.icons [{ rel, date, img }] — файлы папки «Иконки», найденные на подобранном макете.
 // item.tea: { name, elements: [{ rel, date, img }] }; item.source: { rel, date, camera, img, modified, versions: [{ rel, date }] }.
+// Номер продавца со ссылкой на его витрину ВБ (06.12.2026, Марк: «откуда номер и как проверить?»): номер — поле supplierId
+// из ответа поиска ВБ по этому товару; витрина wildberries.ru/seller/<номер> открывается с названием магазина.
+export function sellerRef(g) {
+  if (!g?.id) return '';
+  const id = String(g.id);
+  return /^\d+$/.test(id) ? ` (номер продавца ${esc(id)}, витрина: www.wildberries.ru/seller/${esc(id)})` : ` (номер продавца ${esc(id)})`;
+}
 export function sourceKind(rel, camera) {
   const ext = String(rel || '').split('.').pop().toLowerCase();
   if (ext === 'psd' || ext === 'psb') return 'рабочий файл макета Photoshop (со слоями)';
@@ -345,7 +352,7 @@ export function rightsBody(g, p, day) {
   }).join('');
   return `<section class="doc">
   <h3>Подтверждение исключительного права: исходные материалы правообладателя</h3>
-  <p class="small">Правообладатель: <b>${esc(p.holder || '—')}</b>. Продавец: ${esc(g.name)}${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Дата составления: ${esc(ru(day))}.
+  <p class="small">Правообладатель: <b>${esc(p.holder || '—')}</b>. Продавец: ${esc(g.name)}${sellerRef(g)}. Дата составления: ${esc(ru(day))}.
   Изображения в карточках продавца созданы правообладателем. Ниже по каждому товару — исходные элементы дизайна и готовые макеты
   из рабочего архива правообладателя с датой создания по данным самих файлов. Оригиналы в полном размере хранятся у правообладателя
   и будут предоставлены по запросу.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
