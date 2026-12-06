@@ -239,10 +239,11 @@ export function openFolder(dir) {
 
 
 // Обычное окно Chrome со своим профилем и подключение к нему (как у «Проверки глазами»).
-export async function openChrome(chromePath, profileDir) {
+export async function openChrome(chromePath, profileDir, { maximized = false } = {}) {
   if (!chromePath) throw new Error('Не найден Chrome — переустановите приложение');
   const port = 9700 + Math.floor(Math.random() * 190);
   const proc = spawn(chromePath, [`--user-data-dir=${profileDir}`, `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check', '--lang=ru-RU',
+    ...(maximized ? ['--start-maximized'] : []),
     ...(process.env.CHROME_EXTRA_ARGS ? process.env.CHROME_EXTRA_ARGS.split(' ') : []), 'about:blank'], { stdio: 'ignore' });
   let browser = null;
   for (let i = 0; i < 40 && !browser; i++) {
@@ -331,7 +332,7 @@ export async function recheckKnown({ call, chromePath, profileDir, state, log = 
 function banner({ text, color }) {
   let el = document.getElementById('antivor-claim');
   if (!el) { el = document.createElement('div'); el.id = 'antivor-claim'; document.documentElement.appendChild(el); }
-  el.style.cssText = `position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:${color};color:#fff;font:600 15px/1.4 system-ui,sans-serif;padding:12px 18px;box-shadow:0 -4px 18px rgba(0,0,0,.35);white-space:pre-line;pointer-events:none`;
+  el.style.cssText = `position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:${color};color:#fff;font:600 16px/1.45 system-ui,sans-serif;padding:14px 20px;box-shadow:0 -4px 18px rgba(0,0,0,.35);white-space:pre-line;pointer-events:none`;
   el.textContent = text;
 }
 
@@ -339,14 +340,17 @@ export class ClaimFiller {
   constructor({ chromePath, profileDir, call, log = console.log }) {
     Object.assign(this, { chromePath, profileDir, call, log });
     this.formUrl = WB_FORM.url; // адрес формы (для проверки на макете — другой)
-    this.state = { running: false, key: '', step: '', error: '', done: [] };
+    this.state = { running: false, key: '', step: '', error: '', done: [], login: '' };
+    // Робот работает на виду (06.12.2026, Марк: «хочу видеть, что и как он нажимает»): перед каждым действием —
+    // рамка вокруг поля или кнопки и строка внизу окна, пауза pace мс.
+    this.pace = Number(process.env.ANTIVOR_WB_PACE ?? 1200);
   }
 
   status() { return { ...this.state, queue: this.queue ? { ...this.queue } : null }; }
 
   async ensureBrowser() {
     if (this.page && !this.page.isClosed()) return;
-    ({ browser: this.browser, page: this.page, proc: this.proc } = await openChrome(this.chromePath, this.profileDir));
+    ({ browser: this.browser, page: this.page, proc: this.proc } = await openChrome(this.chromePath, this.profileDir, { maximized: true }));
     const ctx = this.browser.contexts()[0];
     // Марк нажал «Отправить» в этом окне — запомним (сами мы эту кнопку не нажимаем никогда).
     await this.page.exposeBinding('antivorSent', () => { this.sentAt = Date.now(); }).catch(() => {});
@@ -360,6 +364,54 @@ export class ClaimFiller {
   }
 
   step(t) { this.state.step = t; this.log(`Форма ВБ: ${t}`); }
+
+  // Показать, что робот сейчас сделает: рамка вокруг элемента (locator) и строка внизу окна, потом пауза.
+  async show(text, locator = null) {
+    if (text) await this.say(`АНТИВОР: ${text}`);
+    if (locator) {
+      await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+      await locator.evaluate((el) => {
+        document.querySelectorAll('[data-antivor-mark]').forEach((x) => { x.style.outline = ''; x.removeAttribute('data-antivor-mark'); });
+        el.setAttribute('data-antivor-mark', '1'); el.style.outline = '4px solid #f2b705'; el.style.outlineOffset = '2px';
+      }).catch(() => {});
+    }
+    await sleep(this.pace);
+  }
+
+  // Страница входа ВБ (seller-auth…) или форма? Ждём, пока Марк войдёт в кабинет в этом окне (до 15 минут).
+  async waitLogin() {
+    const atLogin = () => /seller-auth|passport|\/login|auth\./i.test(this.page.url());
+    if (!atLogin()) return;
+    this.state.login = 'wait';
+    this.step('ждёт, пока вы войдёте в кабинет WB Partners в окне робота');
+    await this.say('АНТИВОР ЖДЁТ ВХОДА: войдите в кабинет WB Partners в этом окне — номер телефона и код из СМС.\nОдин раз: окно запомнит вход. После входа робот продолжит сам.', '#7a3fd1');
+    const end = Date.now() + 15 * 60_000;
+    while (Date.now() < end) {
+      if (!this.page || this.page.isClosed()) throw new Error('окно робота закрыто');
+      await sleep(1500);
+      if (!atLogin()) { this.state.login = 'ok'; return; }
+    }
+    this.state.login = '';
+    throw new Error('вход в кабинет не выполнен за 15 минут');
+  }
+
+  // «Войти в кабинет ВБ» (один раз): открыть окно робота на кабинете, дождаться входа, ничего не заполнять.
+  async login() {
+    if (this.state.running) throw new Error('Робот уже заполняет форму');
+    Object.assign(this.state, { running: true, error: '', key: '' });
+    try {
+      await this.ensureBrowser();
+      await this.page.bringToFront().catch(() => {});
+      this.step('открываю кабинет WB Partners');
+      await this.page.goto(this.formUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      await sleep(2500);
+      await this.waitLogin();
+      this.state.login = 'ok';
+      this.step('вход в кабинет выполнен — окно робота его запомнило');
+      await this.say('АНТИВОР: вход выполнен, окно робота его запомнило. Можно запускать «Пробный прогон» — робот будет работать в этом окне у вас на глазах.', '#1b6b3a');
+    } catch (e) { this.state.error = e.message; this.step(`вход: ${e.message}`); } finally { this.state.running = false; }
+    return this.status();
+  }
   async say(text, color = '#5b2a86') { await this.page.evaluate(banner, { text, color }).catch(() => {}); }
 
   // Галочка согласия на последнем шаге (только для этапа 6: пробный прогон и «по-настоящему»).
@@ -384,6 +436,8 @@ export class ClaimFiller {
     if (!(await b.count())) throw new Error('кнопка «Отправить» не найдена');
     if (await b.isDisabled().catch(() => false)) throw new Error('кнопка «Отправить» неактивна — форма заполнена не полностью');
     const before = this.page.url();
+    await this.show(`нажимаю «Отправить» — продавец «${entry.name}»`, b);
+    await sleep(1500);
     await b.click({ timeout: 10_000 });
     const end = Date.now() + 60_000;
     while (Date.now() < end) {
@@ -429,14 +483,21 @@ export class ClaimFiller {
   async clickButton(text) {
     if (WB_FORM.forbidden.test(text)) throw new Error('Робот не нажимает кнопки отправки');
     const b = this.page.locator('button', { hasText: text }).filter({ hasNotText: WB_FORM.forbidden }).filter({ visible: true }).first();
+    await this.show(`нажимаю «${text}»`, b);
     await b.click({ timeout: 10_000 });
   }
 
   // Выпадающий список ВБ: открыть поле под подписью label и выбрать пункт, начинающийся с option.
   async choose(label, option) {
     const field = this.page.locator(`xpath=//*[normalize-space(text())="${label}"]/following::*[contains(normalize-space(.),"Выберите вариант") or @role="combobox"][1]`).first();
+    await this.show(`«${label}» — открываю список`, field);
     await field.click({ timeout: 10_000 }).catch(() => {});
     await sleep(600);
+    await this.page.evaluate((opt) => {
+      const p = [...document.querySelectorAll('p,span,div')].find((e) => e.children.length === 0 && (e.textContent || '').trim().startsWith(opt));
+      if (p) { document.querySelectorAll('[data-antivor-mark]').forEach((x) => { x.style.outline = ''; x.removeAttribute('data-antivor-mark'); }); p.setAttribute('data-antivor-mark', '1'); p.style.outline = '4px solid #f2b705'; p.scrollIntoView({ block: 'center' }); }
+    }, option).catch(() => {});
+    await this.show(`«${label}» → выбираю «${option}…»`);
     const ok = await this.page.evaluate((opt) => {
       const p = [...document.querySelectorAll('p,span,div')].find((e) => e.children.length === 0 && (e.textContent || '').trim().startsWith(opt));
       let el = p;
@@ -449,6 +510,11 @@ export class ClaimFiller {
   }
 
   async radio(text) {
+    await this.page.evaluate((t) => {
+      const lab = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && (e.textContent || '').trim() === t);
+      if (lab) { document.querySelectorAll('[data-antivor-mark]').forEach((x) => { x.style.outline = ''; x.removeAttribute('data-antivor-mark'); }); lab.setAttribute('data-antivor-mark', '1'); lab.style.outline = '4px solid #f2b705'; lab.scrollIntoView({ block: 'center' }); }
+    }, text).catch(() => {});
+    await this.show(`отмечаю «${text}»`);
     return this.page.evaluate((t) => {
       const lab = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && (e.textContent || '').trim() === t);
       let el = lab;
@@ -463,6 +529,7 @@ export class ClaimFiller {
     const inp = this.page.locator(`xpath=//*[normalize-space(text())="${label}"]/following::input[1]`).first();
     if (!(await inp.count())) return false;
     if (String(await inp.inputValue().catch(() => '')).trim()) return true;
+    await this.show(`вписываю «${label}»`, inp);
     await inp.fill(value);
     return true;
   }
@@ -500,8 +567,10 @@ export class ClaimFiller {
       await this.page.bringToFront().catch(() => {});
       this.step('открываю форму обращения');
       await this.page.goto(this.formUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-      await this.say('АНТИВОР: если ВБ просит войти — войдите в кабинет WB Partners в этом окне. Робот подождёт до 15 минут.');
-      let text = await this.waitText(/Жалоба на нарушение/, 15 * 60_000);
+      await sleep(2500);
+      await this.waitLogin();
+      await this.say(`АНТИВОР: заполняю обращение — продавец «${entry.name}», артикулов ${nms.length}. Смотрите, что робот делает.`);
+      let text = await this.waitText(/Жалоба на нарушение/, 60_000);
       if (!text) {
         // После входа ВБ мог открыть главную — вернёмся на форму.
         await this.page.goto(this.formUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
@@ -558,6 +627,7 @@ export class ClaimFiller {
   async finishSend(entry, mode, miss, nms) {
     // Чего-то не хватает (пустая папка «Полномочия», нет подписанной претензии…) — по-настоящему не отправляем.
     const hard = miss.filter((m) => !/папка «Документы на права» пустая/.test(m));
+    await this.show('ставлю галочку согласия');
     if (!(await this.tickConsent())) hard.push('галочка согласия не найдена');
     if (hard.length) {
       await this.say(`АНТИВОР: ${mode === 'live' ? 'НЕ отправлено' : 'пробный прогон'} — не хватает: ${hard.join('; ')}.`, '#b5451b');
@@ -583,6 +653,7 @@ export class ClaimFiller {
     const input = this.page.locator('xpath=//input[contains(translate(@placeholder,"АРТИКУЛ","артикул"),"артикул") or contains(translate(@aria-label,"АРТИКУЛ","артикул"),"артикул")] | //*[contains(translate(normalize-space(text()),"АРТИКУЛ","артикул"),"артикул")]/following::input[not(@type="file") and not(@type="checkbox") and not(@type="radio")][1]').first();
     if (!(await input.count())) return 0;
     for (const nm of nms) {
+      await this.show(`ввожу артикул ${nm}`, input);
       await input.fill(nm).catch(() => {});
       await input.press('Enter').catch(() => {});
       await sleep(400);
@@ -615,6 +686,8 @@ export class ClaimFiller {
       const withEv = slot === 'claim' && multiple && !used.has('evidence') && files.evidence;
       const list = slot ? [].concat(files[slot] || [], withEv ? [files.evidence] : []).filter(Boolean) : [];
       if (!slot || !list.length || used.has(slot)) continue;
+      const box = inp.locator('xpath=ancestor::*[string-length(normalize-space(.))>10][1]');
+      await this.show(`прикрепляю: ${list.map((f) => path.basename(f)).join(', ')}`, (await box.count()) ? box : null);
       await inp.setInputFiles(multiple ? list : list.slice(0, 1)).then(() => { used.add(slot); if (withEv) used.add('evidence'); }).catch(() => {});
       await sleep(800);
     }

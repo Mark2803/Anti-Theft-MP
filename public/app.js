@@ -658,6 +658,9 @@ if (PC) {
     if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
     try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: b.dataset.only }) }); toast('Готовлю документы только на этого продавца — для пробы.'); claimsWatch(); } catch (err) { toast(err.message); }
   });
+  $('#cl-login').addEventListener('click', async () => {
+    try { await api('pc/wb/claims/login', { method: 'POST', body: '{}' }); toast('Открываю окно робота на кабинете ВБ. Войдите там (телефон и код из СМС) — окно запомнит вход.', 9000); claimsWatch(); } catch (err) { toast(err.message, 6000); }
+  });
   $('#cl-redo-missing').addEventListener('click', async () => {
     const keys = [...claimsMissing].filter((k) => claims.rows.some((r) => r.key === k));
     if (!keys.length) return;

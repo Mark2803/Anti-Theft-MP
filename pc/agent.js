@@ -389,6 +389,13 @@ const server = http.createServer(async (req, res) => {
         .finally(() => { recheck.running = false; });
       return send(res, 200, claimsStatus());
     }
+    // «Войти в кабинет ВБ» (06.12.2026): окно робота открывается на кабинете, Марк входит сам (телефон + код), окно запоминает вход.
+    if (p === '/api/pc/wb/claims/login' && req.method === 'POST') {
+      if (filler.state.running || filler.queue?.running) return send(res, 409, { error: 'Робот уже работает в окне ВБ' });
+      filler.chromePath = cfg.browser;
+      filler.login().catch(() => {});
+      return send(res, 200, claimsStatus());
+    }
     if (p === '/api/pc/wb/claims/fill' && req.method === 'POST') {
       let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
       try {
