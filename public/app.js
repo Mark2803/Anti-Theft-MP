@@ -430,17 +430,9 @@ async function loadClaims() {
   if (!f.dataset.dirty) {
     for (const [k, v] of Object.entries(claims.profile)) if (f.elements[k]) { if (f.elements[k].type === 'checkbox') f.elements[k].checked = v; else f.elements[k].value = v; }
   }
-  const n = claims.ready.reduce((t, g) => t + g.count, 0);
-  $('#cl-ready').textContent = claims.ready.length
-    ? `Готовы к жалобе: ${claims.ready.length} продавцов, ${n} артикулов (${claims.ready.slice(0, 6).map((g) => `${g.name} — ${g.count}`).join('; ')}${claims.ready.length > 6 ? '; …' : ''}).`
-    : 'Новых копий для жалоб нет: отметьте находки «Копия» на «Проверке глазами».';
-  if (claims.noSeller?.length) $('#cl-ready').textContent += ` Без продавца (не войдут): ${claims.noSeller.length}.`;
+  $('#cl-ready').textContent = claims.noSeller?.length ? `Копий без продавца (в жалобы не войдут): ${claims.noSeller.length}.` : '';
   $('#cl-prepare').disabled = !claims.ready.length;
   $('#cl-prepare').textContent = `Подготовить документы на всех (${claims.ready.length})`;
-  // Проба на одном продавце (04.12.2026, Марк не нашёл кнопку): список продавцов виден и на сайте, и в окне приложения.
-  // 06.12.2026: список продавцов — в раскрывающемся поле, чтобы этап не был сплошным полотном.
-  const readyOpen = $('#cl-ready-fold')?.open || false;
-  $('#cl-ready-list').innerHTML = claims.ready.length ? `<details class="sub-fold" id="cl-ready-fold"${readyOpen ? ' open' : ''}><summary>Продавцы, готовые к жалобе (${claims.ready.length}) — можно сделать документы только на одного (проба)</summary>${PC ? '' : '<p class="hint">Готовит документы приложение на компьютере: кнопка откроет окно «Антивор» на вкладке «Wildberries» и начнёт пробу.</p>'}<div class="chips">${claims.ready.map((g) => `<span class="chip">${esc(g.name)} — ${g.count} арт. <button class="ghost small" type="button" data-only="${esc(g.key)}">Только этого (проба)</button></span>`).join('')}</div></details>` : '';
   const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
   renderStages();
   $('#cl-zip').hidden = !PC || !claims.rows.some((r) => ['prepared', 'checked', 'signed', 'filled'].includes(r.status));
@@ -456,7 +448,7 @@ async function loadClaims() {
     <td class="hint">${r.skus.map((x) => `<span title="${esc(x.stateText)}${x.lastCheckAt ? `, проверено ${ruDay(x.lastCheckAt)}` : ''}">${x.removed ? '✓' : '•'} ${esc(x.nm)}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table><p class="hint">✓ — карточки нет или фото заменили, • — карточка на месте (по последней проверке).</p>` : '';
   $('#cl-recheck').hidden = !PC;
   $('#cl-stats-csv').href = PC ? `api/ozon/wb-claims/stats.csv?k=${encodeURIComponent(KEY)}` : 'api/ozon/wb-claims/stats.csv';
-  renderClaimRows(pcUrl);
+  renderClaimRows();
   $('#cl-nopc').hidden = PC;
   $('#cl-prepare').hidden = !PC;
   $('#cl-src-run').hidden = !PC; $('#cl-src-errors').hidden = !PC;
@@ -492,7 +484,7 @@ async function loadSources() {
       <td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.nm)}</a>${x.theirs ? `<br><img class="src-img" loading="lazy" src="${esc(x.theirs)}" alt="">` : ''}</td>
       <td>${s ? `${pic(s.rel)}<b>${esc(name(s.rel))}</b>${s.score ? ` — ${s.score} %` : ''}<br><span class="hint">${esc(s.rel)}${s.date ? `<br>создан ${esc(s.date)}` : ''}${s.camera ? `, ${esc(s.camera)}` : ''}</span>` : '<span class="hint">—</span>'}
         <br><span class="tag">${esc(state)}</span>${alts ? `<details class="src-alts"${s ? '' : ' open'}><summary>${s ? 'Другие варианты' : 'Самые похожие (выберите, если подходит)'}</summary><ul>${alts}</ul></details>` : ''}</td>
-      <td>${s && !s.confirmed ? b('confirm', x.sku, 'Подтвердить', '', 'blue') : ''}${b('manual', x.sku, 'Другой файл…')}${s || !x.confirmed ? b('none', x.sku, 'Без исходника') : ''}${x.confirmed ? b('reset', x.sku, 'Вернуть подбор робота') : ''}${PC && s ? b('show', x.sku, 'Показать в папке', `data-rel="${esc(s.rel)}"`) : ''}</td></tr>`;
+      <td>${s && !s.confirmed ? b('confirm', x.sku, 'Подтвердить', '', 'blue') : ''}${b('manual', x.sku, 'Другой файл…')}${s || !x.confirmed ? b('none', x.sku, 'Без исходника') : ''}${x.confirmed ? b('reset', x.sku, 'Вернуть подбор робота') : ''}${PC && s ? b('show', x.sku, 'Показать исходник в папке', `data-rel="${esc(s.rel)}"`) : ''}</td></tr>`;
   };
   // Итог последнего подбора на этом компьютере (06.12.2026, Марк: «сканировал, и ничего не произошло»).
   if (PC) {
@@ -598,12 +590,10 @@ $('#claims-body').addEventListener('click', async (e) => {
       await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: key }) });
       toast('Готовлю документы этого продавца заново — потом они появятся здесь с кнопкой «Проверено ✓».', 6000); claimsWatch(); return;
     }
+    if (act === 'view' || act === 'look') { openViewer(key, act === 'view'); return; }
+    if (act === 'reject') { if (!(await markRejected(key))) return; } else
     if (act === 'checked') {
-      // Этап 5 → 6: проверено; если включено «Подписывать сразу» и указан файл подписи — робот подписи начинает сам.
-      await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'checked' }) });
-      if (PC && signInfo?.autoSign && signInfo?.ok) {
-        await api('pc/wb/sign/run', { method: 'POST', body: JSON.stringify({ auto: true }) }).then(() => { toast('Проверено. Робот подписи ставит факсимиле…'); claimsWatch(); }).catch((err) => toast(err.message));
-      } else toast(PC && !signInfo?.ok ? 'Проверено ✓. Чтобы робот подписал, укажите файл подписи (этап 1).' : 'Проверено ✓ — документы перешли на этап 6 «Подпись и отправка».', 6000);
+      await markChecked(key);
     } else if (act === 'unchecked') {
       if (!confirm('Снять «Проверено»? Документы снова будут ждать проверки. Если они уже подписаны, подпись в файлах останется — чтобы переделать, «Подготовить документы» заново.')) return;
       await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'unchecked' }) });
@@ -686,7 +676,7 @@ function renderStages() {
   const st = Object.fromEntries((claims.stages || []).map((x) => [x.id, { ...x }]));
   if (st.setup) { const miss = setupMissing(); st.setup.wait = miss.length; st.setup.info = miss.length ? `не заполнено: ${miss.join(', ')}` : 'всё заполнено'; }
   if (st.review) st.review.wait = wbNew().length;
-  const order = ['setup', 'search', 'review', 'prepare', 'check', 'send'];
+  const order = ['setup', 'search', 'review', 'prepare', 'sign', 'send'];
   const now = order.find((id) => st[id]?.wait > 0) || '';
   for (const el of document.querySelectorAll('#claims details.stage')) {
     const x = st[el.dataset.stage] || {};
@@ -698,9 +688,9 @@ function renderStages() {
     el.querySelector('.st-info').textContent = x.info || '';
   }
   if (now !== stageNow) { stageNow = now; const el = document.querySelector(`#claims details.stage[data-stage="${now}"]`); if (el) el.open = true; }
-  // «Проверено ✓» не должно прятаться: появились новые документы на проверку — этап 5 раскрывается сам.
+  // «Проверено ✓» не должно прятаться: появились новые документы на проверку — этап 4 раскрывается сам.
   const sig = (claims.rows || []).filter((r) => r.status === 'prepared').map((r) => r.key).join(',');
-  if (sig && sig !== checkSig) document.querySelector('#claims details.stage[data-stage="check"]').open = true;
+  if (sig && sig !== checkSig) document.querySelector('#claims details.stage[data-stage="prepare"]').open = true;
   checkSig = sig;
   // Списки с этапа 1.
   const miss = setupMissing();
@@ -715,29 +705,48 @@ function renderStages() {
   $('#st-review').textContent = nNew ? `Проверить глазами (${nNew})` : 'Проверить глазами';
   $('#st-review').disabled = PC && !nNew;
 }
-// Продавцы по этапам: 5 — ждут «Проверено ✓», 6 — подпись и отправка, ниже — поданные (сроки).
-function renderClaimRows(pcUrl) {
-  const btn = (act, key, t, cls = 'ghost small') => `<button class="${cls}" type="button" data-cl="${act}" data-key="${esc(key)}">${t}</button>`;
-  const docs = (r) => (r.folder && PC ? `<a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: r.signedAt ? 'претензия-подписана.pdf' : 'претензия-для-подписи.pdf' })}">Претензия</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'доказательства.pdf' })}">Доказательства</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'права-исходники.pdf' })}">Права (исходники)</a><a class="btn ghost small" href="${pcUrl('wb/claims/zip', { key: r.key })}" download>Архив</a>${btn('folder', r.key, 'Папка')}` : '');
+// Продавцы по этапам (06.12.2026, Марк: «документы показываются в окне внутри «Антивора», смотрю и жму «Проверено» или «Ошибки»»):
+// 4 — подготовить → «Открыть и проверить» (окно просмотра) → «Проверено ✓» / «Ошибки»; 5 — подпись; 6 — отправка; ниже — поданные.
+const clBtn = (act, key, t, cls = 'ghost small') => `<button class="${cls}" type="button" data-cl="${act}" data-key="${esc(key)}">${t}</button>`;
+function renderClaimRows() {
+  const btn = clBtn;
   const opened = new Set([...document.querySelectorAll('#claims .nms-fold[open]')].map((d) => d.dataset.key));
   const nms = (r) => ((r.nms || []).length ? `<details class="sub-fold nms-fold" data-key="${esc(r.key)}"${opened.has(r.key) ? ' open' : ''}><summary>Артикулы (${r.nms.length})</summary><p class="nms">${r.nms.map((n) => `<a href="https://www.wildberries.ru/catalog/${esc(n)}/detail.aspx" target="_blank" rel="noopener">${esc(n)}</a>`).join(' ')}</p></details>` : '');
-  const who = (r) => `<div class="cl-who"><b>${esc(r.name)}</b>${r.id ? ` <span class="hint">№ ${esc(r.id)}</span>` : ''}<br><span class="tag">${esc(r.status === 'filled' && !r.signedAt ? 'Документы старой версии' : r.statusText)}</span>${r.hint ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}${nms(r)}</div>`;
-  const dates = (r) => `<span class="hint">готово ${ruDay(r.preparedAt)}${r.checkedAt ? ` · проверено ${ruDay(r.checkedAt)}` : ''}${r.signedAt ? ` · подписано ${ruDay(r.signedAt)}` : ''}</span>`;
-  const rows = claims.rows || [];
   const old = (r) => r.status === 'filled' && !r.signedAt;
-  // Этап 5. Кнопка «Проверено ✓» — справа, крупно, у каждого продавца.
+  const who = (r, tag) => `<div class="cl-who"><b>${esc(r.name)}</b>${r.id ? ` <span class="hint">№ ${esc(r.id)}</span>` : ''}<br><span class="tag">${esc(tag || (old(r) ? 'Документы старой версии' : r.statusText))}</span>${r.problem ? `<br><span class="err">Ошибки: ${esc(r.problem)}</span>` : ''}${r.hint && !r.problem ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}${nms(r)}</div>`;
+  const dates = (r) => `<span class="hint">готово ${ruDay(r.preparedAt)}${r.checkedAt ? ` · проверено ${ruDay(r.checkedAt)}` : ''}${r.signedAt ? ` · подписано ${ruDay(r.signedAt)}` : ''}</span>`;
+  const folder = (r) => (r.folder && PC ? btn('folder', r.key, 'Папка продавца') : '');
+  const only = (key, name, t, cls) => `<button class="${cls}" type="button" data-only="${esc(key)}" data-name="${esc(name)}">${t}</button>`;
+  const rows = claims.rows || [];
+  const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+  // Этап 4: продавцы, у которых документы ещё не готовы (или добавились артикулы), и те, чьи документы ждут проверки.
+  const fresh = (g) => { const r = byKey[g.key]; return !r || r.status === 'closed' || (r.status !== 'filed' && g.count > (r.nms || []).length); };
   const check = rows.filter((r) => r.status === 'prepared' || old(r));
-  $('#cl-check-rows').innerHTML = check.length ? check.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
-    <div class="cl-docs">${docs(r) || (PC ? '' : '<span class="hint">Документы открываются в окне «Антивор» на компьютере.</span>')}<br>${dates(r)}</div>
-    <div class="cl-main">${old(r) ? (PC ? btn('reprep', r.key, 'Подготовить заново', 'blue big') : '<span class="hint">Подготовьте заново в окне приложения</span>') : btn('checked', r.key, 'Проверено ✓', 'blue big')}</div></div>`).join('')
-    : `<p class="hint">Сейчас проверять нечего. ${rows.some((r) => ['checked', 'signed'].includes(r.status)) ? 'Проверенные продавцы — на этапе 6.' : 'Сначала подготовьте документы (этап 4) — здесь появятся продавцы с кнопкой «Проверено ✓».'}</p>`;
-  // Этап 6. Проверенные, подписанные и заполненные формы.
-  const send = rows.filter((r) => ['checked', 'signed'].includes(r.status) || (r.status === 'filled' && r.signedAt));
-  $('#cl-send-rows').innerHTML = send.length ? `<details class="sub-fold" open><summary>Продавцы на этапе 6 (${send.length})</summary>${send.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
-    <div class="cl-docs">${docs(r)}<br>${dates(r)}</div>
-    <div class="cl-main">${r.status === 'checked' && PC ? btn('sign', r.key, 'Подписать', 'blue') : ''}
-      ${PC ? btn('fill', r.key, 'Заполнить форму ВБ') : ''}${btn('filed', r.key, 'Подано')}${btn('unchecked', r.key, 'Снять «Проверено»')}</div></div>`).join('')}</details>`
-    : '<p class="hint">Здесь появятся продавцы после «Проверено ✓» на этапе 5.</p>';
+  const toPrep = (claims.ready || []).filter((g) => fresh(g) && !check.some((r) => r.key === g.key));
+  const card4 = (r) => {
+    const g = (claims.ready || []).find((x) => x.key === r.key);
+    const redo = PC && (old(r) || r.problem || (g && fresh(g)));
+    const main = old(r) ? '' : PC ? btn('view', r.key, 'Открыть и проверить', 'blue big') : `${btn('checked', r.key, 'Проверено ✓', 'blue big')}${btn('reject', r.key, 'Ошибки', 'red')}`;
+    return `<div class="cl-card cl-${r.phase}">${who(r)}<div class="cl-docs">${dates(r)}${g && fresh(g) && !old(r) ? `<br><span class="note">Добавились артикулы (${g.count} вместо ${(r.nms || []).length}) — подготовьте заново.</span>` : ''}${!PC ? '<br><span class="hint">Документы открываются в окне «Антивор» на компьютере.</span>' : ''}</div>
+      <div class="cl-main">${main}${redo ? only(r.key, r.name, 'Подготовить заново', old(r) || r.problem ? 'blue' : 'ghost small') : ''}${folder(r)}</div></div>`;
+  };
+  $('#cl-ready-list').innerHTML = [
+    ...check.map(card4),
+    ...toPrep.map((g) => `<div class="cl-card"><div class="cl-who"><b>${esc(g.name)}</b>${g.id ? ` <span class="hint">№ ${esc(g.id)}</span>` : ''}<br><span class="tag">Документы не готовы</span><br><span class="hint">${g.count} арт. — копии подтверждены, можно готовить претензию.</span></div><div class="cl-docs"></div>
+      <div class="cl-main">${only(g.key, g.name, PC ? 'Подготовить документы' : 'Подготовить (в приложении)', 'blue')}</div></div>`),
+  ].join('') || `<p class="hint">${rows.some((r) => ['checked', 'signed'].includes(r.status)) ? 'Все документы проверены — дальше этап 5 «Подпись».' : 'Новых копий для жалоб нет: отметьте находки «Копия» на этапе 3.'}</p>`;
+  // Этап 5. Проверенные — ждут подписи.
+  const sign = rows.filter((r) => r.status === 'checked');
+  $('#cl-sign-rows').innerHTML = sign.length ? `<details class="sub-fold" open><summary>Ждут подписи (${sign.length})</summary>${sign.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
+    <div class="cl-docs">${dates(r)}</div>
+    <div class="cl-main">${PC ? btn('sign', r.key, 'Подписать', 'blue') : ''}${PC ? btn('look', r.key, 'Документы') : ''}${btn('unchecked', r.key, 'Снять «Проверено»')}</div></div>`).join('')}</details>`
+    : '<p class="hint">Здесь появятся продавцы после «Проверено ✓» на этапе 4.</p>';
+  // Этап 6. Подписанные и заполненные формы.
+  const send = rows.filter((r) => r.status === 'signed' || (r.status === 'filled' && r.signedAt));
+  $('#cl-send-rows').innerHTML = send.length ? `<details class="sub-fold" open><summary>Ждут отправки (${send.length})</summary>${send.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
+    <div class="cl-docs">${dates(r)}</div>
+    <div class="cl-main">${PC ? btn('fill', r.key, 'Заполнить форму ВБ') : ''}${btn('filed', r.key, 'Подано')}${PC ? btn('look', r.key, 'Документы') : ''}${btn('unchecked', r.key, 'Снять «Проверено»')}${folder(r)}</div></div>`).join('')}</details>`
+    : '<p class="hint">Здесь появятся продавцы после подписи (этап 5).</p>';
   // Поданные — журнал сроков.
   const filed = rows.filter((r) => r.status === 'filed' || r.status === 'closed');
   $('#cl-filed-sub').textContent = filed.length ? `Подано: ${filed.filter((r) => r.status === 'filed').length}${filed.some((r) => r.phase === 'overdue') ? `, срок прошёл: ${filed.filter((r) => r.phase === 'overdue').length}` : ''}, закрыто: ${filed.filter((r) => r.status === 'closed').length}` : 'Пока пусто';
@@ -746,7 +755,52 @@ function renderClaimRows(pcUrl) {
     <td>${(r.nms || []).length}</td>
     <td><b>${esc(r.statusText)}</b>${r.hint ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}</td>
     <td class="hint">подано ${ruDay(r.filedAt)}${r.ticket ? `, № ${esc(r.ticket)}` : ''}<br>ответ до ${ruDay(r.deadline)}${r.closedAt ? `<br>закрыто ${ruDay(r.closedAt)}` : ''}</td>
-    <td>${r.status === 'filed' ? btn('closed', r.key, 'Закрыть') : btn('reopen', r.key, 'Открыть снова')}${docs(r)}</td></tr>`).join('')}</tbody></table>` : '';
+    <td class="acts-cell">${r.status === 'filed' ? btn('closed', r.key, 'Закрыть') : btn('reopen', r.key, 'Открыть снова')}${PC ? btn('look', r.key, 'Документы') : ''}${folder(r)}</td></tr>`).join('')}</tbody></table>` : '';
+}
+// Окно просмотра документов продавца: вкладки-документы, внизу — «Проверено ✓» и «Ошибки» (только на этапе 4).
+let viewKey = '';
+function openViewer(key, check) {
+  const r = claims?.rows.find((x) => x.key === key); if (!r) return;
+  viewKey = key;
+  const docsList = [[r.signedAt ? 'претензия-подписана.pdf' : 'претензия-для-подписи.pdf', 'Претензия'], ['доказательства.pdf', 'Доказательства'], ['права-исходники.pdf', 'Права (исходники)']];
+  $('#cv-name').textContent = r.name;
+  $('#cv-sub').textContent = `${r.id ? `№ ${r.id} · ` : ''}${(r.nms || []).length} арт. · ${r.statusText}`;
+  $('#cv-tabs').innerHTML = docsList.map(([f, t], i) => `<button type="button" role="tab" data-f="${esc(f)}" aria-pressed="${i === 0}">${t}</button>`).join('');
+  $('#cv-frame').src = pcLink('wb/claims/file', { key, f: docsList[0][0] });
+  $('#cv-acts').hidden = !check; $('#cv-hint').hidden = !check;
+  $('#cv-err').hidden = true; $('#cv-err').reset();
+  $('#cl-viewer').showModal();
+}
+$('#cv-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  for (const x of $('#cv-tabs').children) x.setAttribute('aria-pressed', String(x === b));
+  $('#cv-frame').src = pcLink('wb/claims/file', { key: viewKey, f: b.dataset.f });
+});
+const closeViewer = () => { $('#cl-viewer').close(); $('#cv-frame').src = 'about:blank'; };
+$('#cv-close').addEventListener('click', closeViewer);
+$('#cv-ok').addEventListener('click', async () => { try { await markChecked(viewKey); closeViewer(); await loadClaims(); await load(); } catch (err) { toast(err.message, 6000); } });
+// «Ошибки»: поле «что не так» прямо в окне просмотра.
+$('#cv-bad').addEventListener('click', () => { $('#cv-err').hidden = false; $('#cv-err').elements.why.focus(); });
+$('#cv-err').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { if (await markRejected(viewKey, e.currentTarget.elements.why.value)) { closeViewer(); await loadClaims(); } } catch (err) { toast(err.message, 6000); }
+});
+// «Проверено ✓»: этап 4 → 5; если включено «Подписывать сразу» и файл подписи есть — робот подписи начинает сам.
+async function markChecked(key) {
+  await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'checked' }) });
+  if (PC && signInfo?.autoSign && signInfo?.ok) {
+    await api('pc/wb/sign/run', { method: 'POST', body: JSON.stringify({ auto: true }) }).then(() => { toast('Проверено ✓. Робот подписи ставит факсимиле…'); claimsWatch(); }).catch((err) => toast(err.message));
+  } else toast(PC && !signInfo?.ok ? 'Проверено ✓. Чтобы робот подписал, укажите файл подписи (этап 1).' : 'Проверено ✓ — продавец перешёл на этап 5 «Подпись».', 6000);
+}
+// «Ошибки» (Марк: «либо всё хорошо, либо есть ошибки»; «не проверено» — это всё, что ещё не смотрели): коротко, что не так.
+// Продавец остаётся на этапе 4 с этой пометкой, пока документы не подготовят заново.
+async function markRejected(key, text) {
+  const why = text ?? prompt('Что не так в документах? (коротко — например: «не тот ИНН», «чужое фото в доказательствах»)', '');
+  if (why === null) return false;
+  if (!String(why).trim()) { toast('Напишите, что не так — без этого «Ошибки» не сохраняются.'); return false; }
+  await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key, action: 'rejected', note: String(why).trim() }) });
+  toast('Отмечено «Ошибки». Исправьте данные (этап 1 или исходники) и нажмите «Подготовить заново».', 8000);
+  return true;
 }
 // Кнопки этапов 2 и 3: те же действия, что в блоках «Робот Wildberries» и «Проверка глазами».
 const wbRobotBox = () => document.querySelector('section.run[data-mp-only="wb"]');
@@ -776,7 +830,7 @@ const pcLink = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, .
 async function loadSignBox() {
   const s = await api('pc/wb/claims/status');
   signInfo = s.sign || null;
-  $('#cl-sign-box').hidden = false; $('#cl-send-box').hidden = false;
+  $('#cl-sign-box').hidden = false; $('#cl-send-box').hidden = false; $('#cl-sign-actions').hidden = false;
   const f = $('#cl-sign-form');
   if (!f.dataset.dirty) f.elements.signature.value = signInfo?.file || '';
   $('#cl-sign-auto').checked = Boolean(signInfo?.autoSign);
@@ -1137,10 +1191,11 @@ if (await login()) {
     $('#claims').scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (proba && PC) {
       const chip = [...document.querySelectorAll('#cl-ready-list [data-only]')].find((b) => b.dataset.only === proba);
-      if (!chip) toast('Этого продавца нет среди готовых к жалобе — выберите продавца в списке «Проба на одном продавце».', 8000);
+      document.querySelector('#claims details.stage[data-stage="prepare"]').open = true;
+      if (!chip) toast('Этого продавца нет среди готовых к жалобе — выберите продавца на этапе 4.', 8000);
       else {
-        chip.closest('.chip')?.classList.add('picked');
-        try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: proba }) }); toast(`Готовлю документы только на «${chip.closest('.chip')?.textContent.split(' — ')[0] || 'продавца'}» — для пробы.`, 6000); claimsWatch(); } catch (err) { toast(err.message, 6000); }
+        chip.closest('.cl-card')?.classList.add('picked');
+        try { await api('pc/wb/claims/prepare', { method: 'POST', body: JSON.stringify({ only: proba }) }); toast(`Готовлю документы только на «${chip.dataset.name || 'продавца'}» — для пробы.`, 6000); claimsWatch(); } catch (err) { toast(err.message, 6000); }
       }
     }
   }

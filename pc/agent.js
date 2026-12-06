@@ -456,7 +456,9 @@ const server = http.createServer(async (req, res) => {
         const st = await serverCall(cfg, '/api/ozon/wb-claims');
         const full = sourceFull(String(b.rel || ''), st.profile?.sourcesDir);
         if (!full || !existsSync(full)) return send(res, 404, { error: `Файла нет: ${full}` });
-        if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [`/select,${full}`], { stdio: 'ignore', detached: true }).unref();
+        // Проводник: открыть папку исходника и выделить файл. Путь — в кавычках и без «переупаковки» аргументов Node:
+        // иначе Node берёт в кавычки весь «/select,путь с пробелами», Проводник его не понимает и открывает «Документы» (06.12.2026, Марк).
+        if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [`/select,"${full}"`], { stdio: 'ignore', detached: true, windowsVerbatimArguments: true }).unref();
         return send(res, 200, { ok: true });
       } catch (e) { return send(res, 400, { error: e.message }); }
     }

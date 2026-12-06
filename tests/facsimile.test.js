@@ -131,14 +131,22 @@ test('шесть этапов: сколько ждёт на каждом', () =>
   const ready = [{ key: 'a', items: [{ nm: '2' }] }, { key: 'z', items: [{ nm: '9' }] }];
   const st = claimStages(suspects, log, ready, ['e-mail']);
   assert.deepEqual(st.map((x) => x.n), [1, 2, 3, 4, 5, 6]);
-  assert.deepEqual(st.map((x) => x.id), ['setup', 'search', 'review', 'prepare', 'check', 'send']);
-  // настройка: 1 пустое поле; поиск; Y/N: 1 новая; документы: продавец z; проверка: a; подпись и отправка: b (подписать) + c (отправить)
-  assert.deepEqual(st.map((x) => x.wait), [1, 0, 1, 1, 1, 2]);
+  assert.deepEqual(st.map((x) => x.id), ['setup', 'search', 'review', 'prepare', 'sign', 'send']);
+  // настройка: 1 пустое поле; поиск; Y/N: 1 новая; документы и проверка: z (подготовить) + a (проверить); подпись: b; отправка: c
+  assert.deepEqual(st.map((x) => x.wait), [1, 0, 1, 2, 1, 1]);
   assert.match(st[0].info, /e-mail/);
   assert.match(st[1].info, /3/);
   // «Форма заполнена» без подписи (документы старой версии) — ждёт на проверке, а не на отправке.
   const old = claimStages(suspects, { e: { key: 'e', status: 'filled', nms: [] }, f: { key: 'f', status: 'filled', signedAt: '2026-12-06', nms: [] } }, []);
-  assert.equal(old[4].wait, 1); assert.equal(old[5].wait, 1);
+  assert.equal(old[3].wait, 1); assert.equal(old[4].wait, 0); assert.equal(old[5].wait, 1);
+  // «Ошибки»: причина обязательна, статус прежний, новая подготовка причину стирает.
+  const pr = { p: { key: 'p', status: 'prepared', nms: ['1'], history: [] } };
+  assert.throws(() => markClaim(pr, 'p', 'rejected', { day: '2026-12-06' }), /что не так/);
+  const rj = markClaim(pr, 'p', 'rejected', { day: '2026-12-06', note: 'не тот ИНН' });
+  assert.equal(rj.p.status, 'prepared'); assert.equal(rj.p.problem, 'не тот ИНН');
+  assert.equal(markClaim(rj, 'p', 'prepared', { day: '2026-12-07', nms: ['1'] }).p.problem, '');
+  assert.equal(markClaim(rj, 'p', 'checked', { day: '2026-12-07' }).p.problem, '');
+  assert.throws(() => markClaim({ q: { key: 'q', status: 'checked', nms: [] } }, 'q', 'rejected', { note: 'x' }), /ждут проверки/);
 });
 
 test('робот подписи: папка продавца — претензия переименована, доказательства пересохранены, подпись.json', () => {

@@ -198,16 +198,18 @@
       </div>
     </details>
 
-    <!-- Этап 4. Документы -->
-    <details class="stage" data-stage="prepare">
-      <summary><span class="n">4</span><span class="s-title">Документы</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+    <!-- Этап 4. Документы и проверка: у каждого продавца — подготовить → открыть и проверить → «Проверено ✓» (06.12.2026, Марк) -->
+    <details class="stage" data-stage="prepare" open>
+      <summary><span class="n">4</span><span class="s-title">Документы и проверка</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
       <div class="stage-body">
+        <p class="hint">У каждого продавца: «Подготовить документы» → «Открыть и проверить» (документы откроются здесь же, в окне просмотра) → внизу окна <b>«Проверено ✓»</b>.
+          Проверенные уходят на этап 5 — подпись.</p>
         <div class="row">
-          <button id="cl-prepare" class="blue big" type="button">Подготовить документы на всех</button>
+          <button id="cl-prepare" class="blue" type="button">Подготовить документы на всех</button>
           <a id="cl-zip" class="btn ghost" href="#" download>Скачать всё архивом</a>
         </div>
         <p id="cl-ready" class="hint"></p>
-        <div id="cl-ready-list"></div>
+        <div id="cl-ready-list" class="cl-cards"></div>
         <details class="fold" id="cl-src-box">
           <summary><span class="s-title">Исходники к копиям</span><span class="s-sub" id="cl-src-sub"></span></summary>
           <p class="hint">Робот подбирает к каждой копии 3 самых похожих файла из папки исходников; лучший (от 60 %) идёт в документы. Проверьте: «Подтвердить»,
@@ -223,24 +225,24 @@
       </div>
     </details>
 
-    <!-- Этап 5. Проверка документов: кнопка «Проверено ✓» у каждого продавца -->
-    <details class="stage" data-stage="check" open>
-      <summary><span class="n">5</span><span class="s-title">Проверка документов</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+    <!-- Этап 5. Подпись факсимиле -->
+    <details class="stage" data-stage="sign">
+      <summary><span class="n">5</span><span class="s-title">Подпись</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
       <div class="stage-body">
-        <p class="hint">Откройте документы продавца, проверьте их и нажмите <b>«Проверено ✓»</b>. Подписать и отправить можно только проверенное.</p>
-        <div id="cl-check-rows" class="cl-cards"></div>
+        <div id="cl-sign-actions" class="row" hidden>
+          <button id="cl-sign-run" class="blue big" type="button">Подписать проверенные</button>
+          <button id="cl-sign-stop" class="red" type="button" hidden>Остановить</button>
+        </div>
+        <p class="hint">Робот ставит факсимиле (файл подписи — этап 1) только в документы с отметкой «Проверено ✓».</p>
+        <div id="cl-sign-rows" class="cl-cards"></div>
       </div>
     </details>
 
-    <!-- Этап 6. Подпись и отправка -->
+    <!-- Этап 6. Отправка в форму ВБ -->
     <details class="stage" data-stage="send">
-      <summary><span class="n">6</span><span class="s-title">Подпись и отправка</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
+      <summary><span class="n">6</span><span class="s-title">Отправка в ВБ</span><span class="st-state"></span><span class="st-info s-sub"></span></summary>
       <div class="stage-body">
         <div id="cl-send-box" class="stage-send" hidden>
-          <div class="row">
-            <button id="cl-sign-run" class="blue big" type="button">Подписать проверенные</button>
-            <button id="cl-sign-stop" class="red" type="button" hidden>Остановить</button>
-          </div>
           <div class="radios">
             <label class="check"><input type="radio" name="cl-send-mode" value="dry"> <b>Пробный прогон</b> — заполнить форму ВБ и остановиться, «Отправить» не нажимать</label>
             <label class="check"><input type="radio" name="cl-send-mode" value="live"> <b>По-настоящему</b> — нажать «Отправить» и отметить «Подано» (спросит слово ОТПРАВИТЬ)</label>
@@ -257,6 +259,27 @@
         </details>
       </div>
     </details>
+
+    <!-- Просмотр документов продавца: вкладки-документы и «Проверено ✓» внизу (06.12.2026) -->
+    <dialog id="cl-viewer" class="viewer">
+      <div class="viewer-head">
+        <div><b id="cv-name"></b> <span class="hint" id="cv-sub"></span></div>
+        <div class="chips" id="cv-tabs" role="tablist" aria-label="Документы"></div>
+        <button class="ghost" type="button" id="cv-close" aria-label="Закрыть">✕</button>
+      </div>
+      <iframe id="cv-frame" title="Документ"></iframe>
+      <div class="viewer-foot">
+        <span class="hint" id="cv-hint">Просмотрите все документы (вкладки сверху). Всё верно — «Проверено ✓». Есть ошибки — «Ошибки» и коротко, что не так.</span>
+        <form class="viewer-err" id="cv-err" hidden>
+          <input name="why" placeholder="Что не так: например, «не тот ИНН», «чужое фото в доказательствах»" autocomplete="off" required>
+          <button class="red" type="submit">Сохранить ошибки</button>
+        </form>
+        <span class="viewer-acts" id="cv-acts">
+          <button class="red big" type="button" id="cv-bad">Ошибки</button>
+          <button class="blue big" type="button" id="cv-ok">Проверено ✓</button>
+        </span>
+      </div>
+    </dialog>
 
     <details class="fold" id="cl-stats-box">
       <summary><span class="s-title">Статистика жалоб</span><span class="s-sub" id="cl-stats-sub"></span></summary>

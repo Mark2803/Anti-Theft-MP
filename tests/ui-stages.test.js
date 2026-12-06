@@ -14,21 +14,25 @@ test('каждый #id, который ищет app.js, есть в index.html',
   assert.deepEqual(missing, []);
 });
 
-test('жалобы ВБ: шесть сворачиваемых этапов по порядку, «Проверено ✓» на этапе 5 открыт сразу', () => {
+test('жалобы ВБ: шесть сворачиваемых этапов по порядку, проверка документов — на этапе 4 (открыт сразу)', () => {
   const block = html.slice(html.indexOf('id="claims"'), html.indexOf('box finds'));
   const stages = [...block.matchAll(/<details class="stage" data-stage="(\w+)"( open)?>\s*<summary><span class="n">(\d)<\/span><span class="s-title">([^<]+)</g)];
-  assert.deepEqual(stages.map((m) => m[1]), ['setup', 'search', 'review', 'prepare', 'check', 'send']);
+  assert.deepEqual(stages.map((m) => m[1]), ['setup', 'search', 'review', 'prepare', 'sign', 'send']);
   assert.deepEqual(stages.map((m) => m[3]), ['1', '2', '3', '4', '5', '6']);
   assert.equal(stages[0][4], 'Настройка');
-  assert.ok(stages[4][2], 'этап 5 открыт по умолчанию');
-  assert.match(block.slice(block.indexOf('data-stage="check"'), block.indexOf('data-stage="send"')), /id="cl-check-rows"/);
+  assert.ok(stages[3][2], 'этап 4 открыт по умолчанию');
+  assert.match(block.slice(block.indexOf('data-stage="prepare"'), block.indexOf('data-stage="sign"')), /id="cl-ready-list"/);
+  // Окно просмотра: внизу ровно два исхода — «Ошибки» и «Проверено ✓».
+  const viewer = block.slice(block.indexOf('id="cl-viewer"'), block.indexOf('</dialog>'));
+  const acts = viewer.slice(viewer.indexOf('id="cv-acts"'));
+  assert.deepEqual([...acts.matchAll(/<button[^>]*>([^<]+)</g)].map((m) => m[1]), ['Ошибки', 'Проверено ✓']);
   // Все поля настройки — на этапе 1: данные претензии, папка исходников, файл подписи.
   const setup = block.slice(block.indexOf('data-stage="setup"'), block.indexOf('data-stage="search"'));
   for (const id of ['cl-profile', 'cl-sign-form', 'cl-sign-auto']) assert.match(setup, new RegExp(`id="${id}"`));
   assert.match(setup, /name="sourcesDir"/);
   // Подпись и отправка — на этапе 6, «пробный прогон» и «по-настоящему» на месте.
-  const send = block.slice(block.indexOf('data-stage="send"'));
-  for (const id of ['cl-sign-run', 'cl-send-run']) assert.match(send, new RegExp(`id="${id}"`));
+  const send = block.slice(block.indexOf('data-stage="send"'), block.indexOf('id="cl-viewer"'));
+  for (const id of ['cl-sign-run', 'cl-send-run']) assert.match(block.slice(block.indexOf('data-stage="sign"')), new RegExp(`id="${id}"`));
   assert.match(send, /value="dry"/); assert.match(send, /value="live"/);
-  assert.match(js, /'Проверено ✓', 'blue big'/);
+  assert.match(js, /'Открыть и проверить', 'blue big'/);
 });

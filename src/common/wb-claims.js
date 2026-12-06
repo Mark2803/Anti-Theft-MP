@@ -317,12 +317,12 @@ export function readmeText(g, p, day) {
 
 // --- Журнал жалоб (сроки) ---
 // Запись: { key, id, name, nms, folder, preparedAt, checkedAt, signedAt, filledAt, filedAt, deadline, ticket, closedAt, status, history[] }
-// status (06.12.2026 — шесть этапов, см. claimStages): prepared — документы готовы, ждут проверки Марка (этап 5);
-//         checked — Марк проверил, ждут подписи (этап 6); signed — подписаны факсимиле, ждут отправки (этап 6);
+// status (06.12.2026 — шесть этапов, см. claimStages): prepared — документы готовы, ждут проверки Марка (этап 4);
+//         checked — Марк проверил, ждут подписи (этап 5); signed — подписаны факсимиле, ждут отправки (этап 6);
 //         filled — робот заполнил форму, ждёт «Отправить»; filed — подано, идёт срок;
 //         closed — решено (продавец убрал фото / договорились / юрист ВБ ответил).
 export const CLAIM_STATUS = {
-  prepared: 'Документы готовы — проверьте',
+  prepared: 'Документы готовы — не проверено',
   checked: 'Проверено — ждёт подписи',
   signed: 'Подписано — ждёт отправки',
   filled: 'Форма заполнена — нажмите «Отправить»',
@@ -339,19 +339,27 @@ export function markClaim(log, key, action, opt = {}) {
   if (Array.isArray(opt.nms) && opt.nms.length) e.nms = [...new Set([...(action === 'prepared' ? [] : e.nms || []), ...opt.nms.map(String)])];
   if (action === 'prepared') {
     // Новая подготовка после закрытой/поданной жалобы — новый круг.
-    Object.assign(e, { status: 'prepared', preparedAt: day, folder: opt.folder || '', checkedAt: '', signedAt: '', filledAt: '', filedAt: '', deadline: '', ticket: '', closedAt: '' });
+    Object.assign(e, { status: 'prepared', preparedAt: day, folder: opt.folder || '', checkedAt: '', signedAt: '', filledAt: '', filedAt: '', deadline: '', ticket: '', closedAt: '', problem: '', problemAt: '' });
     e.history.push({ at: day, text: `Документы подготовлены (${e.nms.length} арт.)` });
   } else if (action === 'checked') {
-    // Этап 5: Марк просмотрел документы. Подписывать и отправлять можно только проверенное.
+    // Этап 4: Марк просмотрел документы. Подписывать и отправлять можно только проверенное.
     if (e.status !== 'prepared') throw Object.assign(new Error(`«Проверено» ставится только документам, которые ждут проверки (сейчас: ${CLAIM_STATUS[e.status] || e.status})`), { status: 409 });
-    Object.assign(e, { status: 'checked', checkedAt: day });
+    Object.assign(e, { status: 'checked', checkedAt: day, problem: '' });
     e.history.push({ at: day, text: 'Документы проверены' });
+  } else if (action === 'rejected') {
+    // «Ошибки» (06.12.2026, Марк: «либо всё хорошо, либо есть ошибки»): в документах ошибка. Статус прежний («ждут проверки»), причина видна у продавца,
+    // пока документы не подготовят заново.
+    if (e.status !== 'prepared' && !(e.status === 'filled' && !e.signedAt)) throw Object.assign(new Error('«Ошибки» ставятся только документам, которые ждут проверки'), { status: 409 });
+    const why = String(opt.note || '').trim().slice(0, 300);
+    if (!why) throw Object.assign(new Error('Напишите, что не так в документах'), { status: 400 });
+    Object.assign(e, { problem: why, problemAt: day });
+    e.history.push({ at: day, text: `Ошибки: ${why}` });
   } else if (action === 'unchecked') {
     if (e.status !== 'checked' && e.status !== 'signed') throw Object.assign(new Error('Снять «Проверено» можно только до отправки'), { status: 409 });
     Object.assign(e, { status: 'prepared', checkedAt: '', signedAt: '' });
     e.history.push({ at: day, text: 'Отметка «Проверено» снята — документы снова ждут проверки' });
   } else if (action === 'signed') {
-    // Этап 6: робот подписи поставил факсимиле (только после «Проверено»).
+    // Этап 5: робот подписи поставил факсимиле (только после «Проверено»).
     if (e.status !== 'checked') throw Object.assign(new Error('Подписываются только проверенные документы'), { status: 409 });
     Object.assign(e, { status: 'signed', signedAt: day });
     e.history.push({ at: day, text: `Подписано факсимиле${opt.note ? `: ${String(opt.note).slice(0, 200)}` : ''}` });
@@ -376,7 +384,7 @@ export function markClaim(log, key, action, opt = {}) {
   } else {
     throw Object.assign(new Error('Неизвестное действие'), { status: 400 });
   }
-  if (opt.note !== undefined && !['closed', 'signed', 'dry'].includes(action)) e.note = String(opt.note).slice(0, 300);
+  if (opt.note !== undefined && !['closed', 'signed', 'dry', 'rejected'].includes(action)) e.note = String(opt.note).slice(0, 300);
   e.history = e.history.slice(-30);
   return { ...log, [key]: e };
 }
@@ -394,9 +402,9 @@ export function claimRows(log, today) {
       ? 'Срок ответа прошёл. Если продавец не ответил или ответ не устроил — в кабинете ВБ («Исходящие») нажмите «Ответ некорректен»: обращение уйдёт юристам ВБ (до 30 дней).'
       : phase === 'filed' ? `Продавец должен ответить до ${ru(e.deadline)}${left === 0 ? ' (сегодня)' : ` — осталось ${left} дн.`}`
         : phase === 'filled' ? (e.signedAt ? 'Робот заполнил форму. Проверьте и нажмите «Отправить» в окне ВБ, затем — «Подано».'
-          : 'Документы сделаны старой версией (до 06.12.2026), в них нет места для подписи — подготовьте их заново, затем «Проверено ✓».')
-          : phase === 'prepared' ? 'Откройте документы, проверьте и нажмите «Проверено ✓». Подпись робот поставит сам (этап 6).'
-            : phase === 'checked' ? 'Этап 6: робот подписи поставит факсимиле (файл подписи — этап 1) — или «Подписать».'
+          : 'Документы сделаны старой версией (до 06.12.2026), в них нет места для подписи — подготовьте их заново, затем проверьте.')
+          : phase === 'prepared' ? '«Открыть и проверить»: просмотрите документы и нажмите «Проверено ✓» или «Ошибки».'
+            : phase === 'checked' ? 'Этап 5: робот подписи поставит факсимиле (файл подписи — этап 1) — или «Подписать».'
               : phase === 'signed' ? 'Этап 6: «Отправить подписанные в ВБ» — робот заполнит форму и отправит (или пробный прогон, по настройке).'
             : '';
     return { ...e, phase, left, hint, statusText: phase === 'overdue' ? 'Срок ответа прошёл' : CLAIM_STATUS[e.status] || e.status };
@@ -463,17 +471,17 @@ export function recheckTargets(suspects, { onlyComplained = false } = {}) {
 }
 
 // --- Шесть этапов «Антивора» на ВБ (06.12.2026, просьба Марка; порядок уточнён в тот же день: «каждый этап — своя плашка») ---
-// 1 настройка → 2 поиск копий → 3 ручной контроль (Y/N) → 4 документы → 5 проверка документов («Проверено ✓»)
-// → 6 подпись факсимиле и отправка в форму ВБ.
+// 1 настройка → 2 поиск копий → 3 ручной контроль (Y/N) → 4 документы и их проверка (окно просмотра, «Проверено ✓» / «Ошибки»)
+// → 5 подпись факсимиле → 6 отправка в форму ВБ.
 // Для плашек этапов на странице: сколько на каждом этапе ждёт и короткая строка состояния. suspects — все находки, log — журнал жалоб,
 // ready — продавцы, готовые к документам (claimGroups().groups), gaps — незаполненные поля претензии (profileGaps).
 export const STAGES = [
   { n: 1, id: 'setup', title: 'Настройка' },
   { n: 2, id: 'search', title: 'Поиск копий' },
   { n: 3, id: 'review', title: 'Ручной контроль (Y / N)' },
-  { n: 4, id: 'prepare', title: 'Документы' },
-  { n: 5, id: 'check', title: 'Проверка документов' },
-  { n: 6, id: 'send', title: 'Подпись и отправка' },
+  { n: 4, id: 'prepare', title: 'Документы и проверка' },
+  { n: 5, id: 'sign', title: 'Подпись' },
+  { n: 6, id: 'send', title: 'Отправка в ВБ' },
 ];
 export function claimStages(suspects, log, ready = [], gaps = []) {
   const wb = Object.values(suspects || {}).filter((s) => isWb(s) && !s.archived);
@@ -484,23 +492,23 @@ export function claimStages(suspects, log, ready = [], gaps = []) {
     const e = log?.[g.key];
     return !e || e.status === 'closed' || (e.status !== 'filed' && (g.items || []).some((x) => !(e.nms || []).includes(x.nm)));
   });
-  // «Форма заполнена» без подписи — документы старой версии (до 06.12.2026): их надо подготовить заново (этап 5 покажет).
+  // «Форма заполнена» без подписи — документы старой версии (до 06.12.2026): их надо подготовить заново (этап 4 покажет).
   const oldFilled = entries.filter((e) => e.status === 'filled' && !e.signedAt).length;
   const wait = {
     setup: gaps.length,
     search: 0,
     review: wb.filter((s) => s.status === 'new' && s.state !== 'removed').length,
-    prepare: fresh.length,
-    check: by('prepared') + oldFilled,
-    send: by('checked') + by('signed') + by('filled') - oldFilled,
+    prepare: fresh.length + by('prepared') + oldFilled,
+    sign: by('checked'),
+    send: by('signed') + by('filled') - oldFilled,
   };
   const info = {
     setup: gaps.length ? `не заполнено: ${gaps.join(', ')}` : 'данные для претензии заполнены',
     search: `найдено копий: ${wb.length}`,
     review: `подтверждено: ${wb.filter((s) => s.status === 'confirmed' || s.status === 'complained').length}`,
-    prepare: `готовы к документам продавцов: ${ready.length}`,
-    check: `ждут проверки: ${wait.check}`,
-    send: `подписать: ${by('checked')}, отправить: ${wait.send - by('checked')}, подано: ${by('filed') + by('closed')}`,
+    prepare: `подготовить: ${fresh.length}, проверить: ${by('prepared') + oldFilled}`,
+    sign: `ждут подписи: ${by('checked')}`,
+    send: `отправить: ${wait.send}, подано: ${by('filed') + by('closed')}`,
   };
   return STAGES.map((x) => ({ ...x, wait: wait[x.id], info: info[x.id] }));
 }
