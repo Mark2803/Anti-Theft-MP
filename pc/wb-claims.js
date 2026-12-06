@@ -101,6 +101,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
   const all = [];
   const done = [];
   let withRights = 0;
+  const noRights = [];
   try {
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i];
@@ -115,7 +116,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
       await toPdf(browser, htmlPage(`Доказательства — ${g.name}`, evidenceBody(g, profile, day)), path.join(dir, 'доказательства.pdf'));
       // Подтверждение права по исходникам — если к копиям подобраны исходные файлы.
       const rights = rightsBody(g, profile, day);
-      if (rights) { await toPdf(browser, htmlPage(`Права — исходники — ${g.name}`, rights), path.join(dir, 'права-исходники.pdf')); withRights++; }
+      if (rights) { await toPdf(browser, htmlPage(`Права — исходники — ${g.name}`, rights), path.join(dir, 'права-исходники.pdf')); withRights++; } else noRights.push(g.name);
       writeFileSync(path.join(dir, 'артикулы.txt'), g.items.map((x) => x.nm).join('\r\n'));
       writeFileSync(path.join(dir, 'ПРОЧТИ.txt'), readmeText(g, profile, day));
       await call('/api/ozon/wb-claims/mark', 'POST', { key: g.key, action: 'prepared', id: g.id, name: g.name, nms: g.items.map((x) => x.nm), folder: dir });
@@ -125,6 +126,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
   } finally { await browser.close().catch(() => {}); }
   const warn = [];
   if (noSeller?.length) warn.push(`Без продавца (не вошли): ${noSeller.join(' ')}`);
+  if (noRights.length) warn.push(`«права-исходники.pdf» не сделан у: ${noRights.slice(0, 8).join(', ')}${noRights.length > 8 ? ' …' : ''} — к их копиям не подобран исходник (от 60 %). «Исходники к копиям» → «Подобрать исходники заново» или «Другой файл…».`);
   if (!filesIn(path.join(root, SHARED.rights)).length) warn.push(`Папка «${SHARED.rights}» пустая — положите туда договор/акт на фото.`);
   if (!filesIn(path.join(root, SHARED.authority)).length) warn.push(`Папка «${SHARED.authority}» пустая — положите выписку ЕГРИП.`);
   return { ok: true, dir: dayDir, count: done.length, text: `Готово: ${done.length} продавцов${withRights ? `, «права-исходники.pdf» — у ${withRights}` : ', исходников к копиям пока нет — «права-исходники.pdf» не сделан'}. Папка: ${dayDir}${srcNote.length ? `\n${srcNote.join('\n')}` : ''}${warn.length ? `\n${warn.join('\n')}` : ''}` };

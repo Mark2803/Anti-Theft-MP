@@ -329,8 +329,12 @@ const server = http.createServer(async (req, res) => {
       try {
         const st = await serverCall(cfg, '/api/ozon/wb-claims');
         const row = st.rows.find((r) => r.key === url.searchParams.get('key'));
-        const f = ['претензия-для-подписи.pdf', 'доказательства.pdf'].find((x) => x === url.searchParams.get('f'));
+        const f = ['претензия-для-подписи.pdf', 'доказательства.pdf', 'права-исходники.pdf'].find((x) => x === url.searchParams.get('f'));
         const full = row?.folder && f ? path.join(row.folder, f) : '';
+        // Почему нет «права-исходники.pdf» (06.12.2026, Марк: «не вижу файл») — сказать прямо, что делать.
+        if (f === 'права-исходники.pdf' && full && !existsSync(full)) {
+          return send(res, 404, `Файла «права-исходники.pdf» у этого продавца нет: к его копиям не подобран исходник (похожесть от 60 % или ваш выбор).\n\nЧто сделать: вкладка «Wildberries» → «Исходники к копиям» → «Подобрать исходники заново» (или «Другой файл…» у копии), затем «Только этого (проба)» у продавца.\n\nПапка продавца: ${row.folder}`, 'text/plain; charset=utf-8');
+        }
         if (!full || !existsSync(full)) return send(res, 404, 'Файла нет — подготовьте документы заново.', 'text/plain; charset=utf-8');
         return send(res, 200, readFileSync(full), 'application/pdf');
       } catch (e) { return send(res, 400, { error: e.message }); }

@@ -460,7 +460,7 @@ async function loadClaims() {
     <td><b>${esc(r.statusText)}</b>${r.hint ? `<br><span class="hint">${esc(r.hint)}</span>` : ''}</td>
     <td class="hint">готово ${ruDay(r.preparedAt)}${r.filedAt ? `<br>подано ${ruDay(r.filedAt)}${r.ticket ? `, № ${esc(r.ticket)}` : ''}<br>ответ до ${ruDay(r.deadline)}` : ''}${r.closedAt ? `<br>закрыто ${ruDay(r.closedAt)}` : ''}</td>
     <td>${r.status !== 'closed' && r.status !== 'filed' && PC ? btn('fill', r.key, 'Заполнить форму ВБ', 'blue') : ''}
-      ${r.folder && PC ? `<a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'претензия-для-подписи.pdf' })}">Претензия</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'доказательства.pdf' })}">Доказательства</a><a class="btn ghost small" href="${pcUrl('wb/claims/zip', { key: r.key })}" download>Архив</a>${btn('folder', r.key, 'Папка')}` : ''}
+      ${r.folder && PC ? `<a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'претензия-для-подписи.pdf' })}">Претензия</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'доказательства.pdf' })}">Доказательства</a><a class="btn ghost small" target="_blank" href="${pcUrl('wb/claims/file', { key: r.key, f: 'права-исходники.pdf' })}">Права (исходники)</a><a class="btn ghost small" href="${pcUrl('wb/claims/zip', { key: r.key })}" download>Архив</a>${btn('folder', r.key, 'Папка')}` : ''}
       ${r.status !== 'filed' && r.status !== 'closed' ? btn('filed', r.key, 'Подано') : ''}
       ${r.status === 'filed' ? btn('closed', r.key, 'Закрыть') : ''}
       ${r.status === 'closed' ? btn('reopen', r.key, 'Открыть снова') : ''}</td></tr>`).join('')}</tbody></table>` : '';
@@ -475,8 +475,8 @@ async function loadClaims() {
     }).catch(() => {});
   }
   if (PC && !claims.rows.length) $('#cl-rows').innerHTML = '<p class="hint">Здесь появятся продавцы с кнопками «Претензия», «Доказательства», «Архив», «Заполнить форму ВБ» — после «Подготовить документы» или «Только этого (проба)».</p>';
-  if ($('#cl-src-box').open) await loadSources();
-  else $('#cl-src-sub').textContent = claims.ready.length ? 'откройте, чтобы проверить подбор' : '';
+  // Счётчик «С исходником X из Y» виден и в свёрнутом блоке: X = 0 — значит, «права-исходники.pdf» делать не из чего.
+  await loadSources().catch(() => { $('#cl-src-sub').textContent = ''; });
 }
 // Исходники к копиям (04.12.2026): что подобрал робот, выбор Марка.
 let srcData = null;
