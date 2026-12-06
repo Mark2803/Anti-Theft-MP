@@ -51,12 +51,12 @@ test('претензия адресована продавцу, все арти�
   assert.doesNotMatch(bad, /<script>/);
 });
 
-test('доказательства: их фото и наше, ссылка, сходство', () => {
+test('доказательства: их фото и наше, ссылка, без процента сходства', () => {
   const g = claimGroups({ a: wb(100001) }).groups[0];
   const html = evidenceBody(g, normalizeProfile({}), '2026-12-04');
   assert.match(html, /theirs\.webp/);
   assert.match(html, /mine\.jpg/);
-  assert.match(html, /91 %/);
+  assert.doesNotMatch(html, /91 %/); // 06.12.2026, Марк: процент сходства для ВБ ничего не значит
   assert.match(html, /04\.12\.2026/);
   assert.match(readmeText(g, normalizeProfile({ email: 'a@b.ru' }), '2026-12-04'), /остановится перед «Отправить»/);
 });
@@ -148,13 +148,13 @@ test('архив ZIP: читается стандартным распаковщ
   } catch (e) { if (e.code === 'ENOENT') return; throw e; } // нет python — проверили только заголовок
 });
 
-test('доказательства: колонка «Исходник» с файлом, датой и сходством', () => {
+test('доказательства: колонка «Исходник» с файлом и датой, без процента', () => {
   const { groups } = claimGroups({ a: wb(123456), b: wb(234567) }, new Set(), (sku) => (sku === 'wb123456' ? { rel: 'Пуэр\\Обложки\\обложка.psd', score: 88, date: '2023-11-02 09:15', camera: 'Canon EOS R6', img: 'data:image/jpeg;base64,AAA' } : null));
   const html = evidenceBody(groups[0], normalizeProfile({ holder: 'ИП Тест' }), '2026-12-04');
   assert.match(html, /<th>Исходник<\/th>/);
   assert.match(html, /файл «обложка\.psd»/);
   assert.match(html, /создан 02\.11\.2023 09:15, Canon EOS R6/);
-  assert.match(html, /исходник 88 %/);
+  assert.doesNotMatch(html, /88 %/);
   assert.match(html, /class="ev src"/);
   // Без исходников — прежняя таблица.
   const plain = evidenceBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-04');
@@ -162,14 +162,21 @@ test('доказательства: колонка «Исходник» с фа�
   assert.equal(normalizeProfile({}).sourcesDir, 'G:\\Мой диск\\Чайный Мастер\\Фирменый стиль');
 });
 
-test('права по исходникам: файл, дата создания, SHA-256; без исходников — пусто', () => {
-  const src = { rel: 'Пуэр\\обложка.psd', score: 88, date: '2023-11-02 09:15', size: 2_500_000, modified: '2024-01-10T10:00:00Z', sha256: 'ab'.repeat(32), img: 'data:image/jpeg;base64,AAA' };
-  const { groups } = claimGroups({ a: wb(123456), b: wb(234567) }, new Set(), (sku) => (sku === 'wb123456' ? src : null));
+test('права по исходникам: блок на исходник, дата, фрагменты, версии; без процента, SHA-256 и пути', () => {
+  const src = { rel: 'Пуэр\\Обложки\\обложка.psd', score: 88, date: '2023-11-02 09:15', modified: '2024-01-10T10:00:00Z', sha256: 'ab'.repeat(32), img: 'data:image/jpeg;base64,AAA',
+    versions: [{ rel: 'Пуэр\\Обложки\\обложка v2.psd', date: '2023-10-30 18:00' }] };
+  const { groups } = claimGroups({ a: wb(123456), b: wb(234567), c: wb(345678) }, new Set(), (sku) => (sku === 'wb234567' ? null : src));
   const html = rightsBody(groups[0], normalizeProfile({ holder: 'ИП Тест', signer: 'Тест Т.Т.', rightDoc: 'договор № 5' }), '2026-12-05');
   assert.match(html, /Подтверждение исключительного права/);
-  assert.match(html, /создан \(по данным файла\): 02\.11\.2023 09:15/);
-  assert.match(html, /SHA-256: abab/);
+  assert.match(html, /рабочий файл макета Photoshop/);
+  assert.match(html, /создан \(по данным самого файла\): 02\.11\.2023 09:15/);
+  // Один исходник у двух артикулов — один блок.
+  assert.equal((html.match(/class="src-block"/g) || []).length, 1);
+  assert.match(html, /Использован продавцом в карточках: <b>(123456, 345678|345678, 123456)<\/b>/);
+  assert.equal((html.match(/class="frag"/g) || []).length, 3);
+  assert.match(html, /«обложка v2\.psd» — 30\.10\.2023 18:00/);
   assert.match(html, /договор № 5/);
+  assert.doesNotMatch(html, /SHA-256|88 %|Обложки\\/);
   assert.doesNotMatch(html, /234567/); // без исходника — не в этом документе
   assert.equal(rightsBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-05'), '');
 });

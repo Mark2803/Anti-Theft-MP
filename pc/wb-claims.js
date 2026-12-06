@@ -16,8 +16,7 @@
 //    «Отправить» и НЕ нажимать; «По-настоящему» — нажать «Отправить», дождаться подтверждения ВБ, отметить «Подано».
 //    По-настоящему отправляется только полный пакет: если чего-то не хватает — продавец пропускается, очередь останавливается.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync, openSync, readSync, closeSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -138,35 +137,17 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
 
 // Подобранные исходники продавца: копия файла в папку «исходники» (для PSD — ещё превью JPG) и миниатюра для «Доказательств».
 const COPY_MAX = 60e6;
-// SHA-256 файла (по частям — PSD бывают по гигабайту); одинаковые файлы не пересчитываем.
-const shaCache = new Map();
-function sha256File(full, st) {
-  const k = `${full}|${st.size}|${st.mtimeMs}`;
-  if (shaCache.has(k)) return shaCache.get(k);
-  const h = createHash('sha256');
-  const fd = openSync(full, 'r');
-  try {
-    const buf = Buffer.alloc(4 << 20);
-    let n;
-    while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n));
-  } finally { closeSync(fd); }
-  const v = h.digest('hex');
-  shaCache.set(k, v);
-  return v;
-}
 function attachSources(g, dir, srcDir) {
   const used = new Set();
   for (const x of g.items) {
     if (!x.source?.rel) continue;
     const full = sourceFull(x.source.rel, srcDir);
     const thumb = thumbPath(x.source.rel);
-    if (existsSync(thumb)) x.source.img = `data:image/jpeg;base64,${readFileSync(thumb).toString('base64')}`;
-    else if (/\.(jpe?g|png)$/i.test(full) && existsSync(full) && statSync(full).size < 8e6) x.source.img = `data:image/${/png$/i.test(full) ? 'png' : 'jpeg'};base64,${readFileSync(full).toString('base64')}`;
-    // Сведения о файле для «права-исходники.pdf»: размер, дата изменения, SHA-256.
-    try {
-      const st = statSync(full);
-      Object.assign(x.source, { size: st.size, modified: new Date(st.mtimeMs).toISOString(), sha256: sha256File(full, st) });
-    } catch { /* файла нет — останутся имя и дата из указателя */ }
+    // Для «права-исходники.pdf» нужна чёткая картинка (там увеличенные фрагменты): JPG/PNG до 8 МБ — сам файл, иначе миниатюра.
+    if (/\.(jpe?g|png)$/i.test(full) && existsSync(full) && statSync(full).size < 8e6) x.source.img = `data:image/${/png$/i.test(full) ? 'png' : 'jpeg'};base64,${readFileSync(full).toString('base64')}`;
+    else if (existsSync(thumb)) x.source.img = `data:image/jpeg;base64,${readFileSync(thumb).toString('base64')}`;
+    // Дата последнего изменения файла (06.12.2026: SHA-256 и размер убраны — Марк: «для ВБ это ничего не значит»).
+    try { x.source.modified = new Date(statSync(full).mtimeMs).toISOString(); } catch { /* файла нет — останутся имя и дата из указателя */ }
     if (used.has(full)) continue;
     used.add(full);
     const out = path.join(dir, 'исходники');

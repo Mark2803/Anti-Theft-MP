@@ -18,7 +18,7 @@ import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
 import { normalizeProfile, profileGaps, claimGroups, markClaim, claimRows, claimStats, statsCsv, recheckTargets, claimStages } from './src/common/wb-claims.js';
-import { mergeMatches, chooseSource, pickSource } from './src/common/sources.js';
+import { mergeMatches, chooseSource, pickSource, SOURCE_MIN } from './src/common/sources.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
 import { APP_VERSION } from './src/common/version.js';
@@ -499,7 +499,11 @@ const server = http.createServer(async (req, res) => {
           const all = Object.values(await readJson(FILES.suspects, {})).filter((x) => x.mp === 'wb' || /^wb/.test(String(x.sku)));
           const { kept } = excludeOwn(all, 'wb', mergeOwn(own.list, localOwn(settings, await readJson(FILES.originals, {}))));
           const src = await readJson(FILES.wbSources, {});
-          return claimGroups(kept, new Set(), (sku) => pickSource(src[sku]));
+          // Выбранный исходник + другие версии того же макета (другие файлы из тройки от 60 %) — для «права-исходники.pdf».
+          return claimGroups(kept, new Set(), (sku) => {
+            const s = pickSource(src[sku]);
+            return s && { ...s, versions: (src[sku]?.top || []).filter((t) => t.rel !== s.rel && t.score >= SOURCE_MIN).slice(0, 4).map((t) => ({ rel: t.rel, date: t.date || '' })) };
+          });
         };
         if (p === '/api/ozon/wb-claims' && req.method === 'GET') {
           const profile = normalizeProfile(await readJson(FILES.wbClaimProfile, {}));

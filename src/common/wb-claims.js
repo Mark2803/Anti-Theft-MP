@@ -165,6 +165,30 @@ ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .ev.src col.a { width: 40mm; } .ev.rights col.a { width: 95mm; } .ev.src col.p { width: 34mm; } .ev.src img { width: 31mm; height: 42mm; object-fit: contain; background: #fff; }
 .ev .u { word-break: break-all; font-size: 8.5pt; }
 .small { font-size: 9.5pt; color: #333; }
+/* Претензия — на одном листе (06.12.2026, Марк: «уместить всё на одном листе»): мельче шрифт и отступы, дата рядом с подписью */
+.claim { font-size: 10.5pt; line-height: 1.25; }
+.claim .to { margin-bottom: 3mm; }
+.claim .to p { margin: 0 0 0.6mm; }
+.claim h1 { font-size: 13pt; margin: 2mm 0 0; }
+.claim h2 { font-size: 11pt; margin: 0 0 2.5mm; }
+.claim p { margin: 0 0 1.4mm; }
+.claim .nms { font-size: 10pt; word-spacing: 1.2mm; }
+.claim ol { margin: 0 0 1.5mm; }
+.claim .sign { margin-top: 3mm; gap: 1mm 10mm; }
+.claim .sign-slot { height: 16mm; }
+.claim .date { align-self: end; padding-bottom: 1mm; }
+.claim .seal { margin-top: 2mm; }
+/* Права-исходники: исходник рядом с фото продавца и совпадающие фрагменты крупно (06.12.2026) */
+.src-block { page-break-inside: avoid; border: 1px solid #555; padding: 3mm; margin: 0 0 4mm; }
+.src-block h4 { font-size: 11.5pt; margin: 0 0 1.5mm; }
+.src-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin: 2mm 0; }
+.src-pair figure { margin: 0; }
+.src-pair img { width: 100%; height: 62mm; object-fit: contain; background: #fff; border: 1px solid #ccc; display: block; }
+.src-pair figcaption, .frag figcaption { font-size: 9pt; color: #333; margin-top: 0.8mm; }
+.frags { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; margin-top: 1mm; }
+.frag { margin: 0; }
+.frag .two { display: grid; grid-template-columns: 1fr 1fr; gap: 1mm; }
+.frag .crop { height: 26mm; border: 1px solid #ccc; background-repeat: no-repeat; background-color: #fff; background-size: 260% auto; }
 `;
 
 // Место для факсимиле: внутренняя ссылка на саму себя. В PDF от Chrome это аннотация с координатами — по ней робот
@@ -195,7 +219,7 @@ export function htmlPage(title, body) {
 export function claimBody(g, p, day) {
   const nms = g.items.map((x) => x.nm);
   const att = String(p.attachments || '').split('\n').map((x) => x.trim()).filter(Boolean);
-  return `<section class="doc">
+  return `<section class="doc claim">
   <div class="to">
     <p>Продавцу на Wildberries:<br><b>${esc(g.name)}</b>${g.id ? `<br>номер продавца на Wildberries: ${esc(g.id)}` : ''}</p>
     <p>от ${blank(p.holder, 70)}</p>
@@ -214,9 +238,8 @@ export function claimBody(g, p, day) {
   <p>Приложения:</p>
   <ol>${att.map((a) => `<li>${esc(a)}</li>`).join('')}</ol>
   <div class="end">
-  <p>${ruLong(day)}</p>
   <div class="sign">
-    <div>${sigSlot('claim', g)}</div><div><br></div>
+    <div>${sigSlot('claim', g)}</div><div class="date">${ruLong(day)}</div>
     <div class="cap">подпись</div>
     <div class="cap">${p.signer ? esc(p.signer) : 'Ф.И.О.'}${p.position ? `, ${esc(p.position)}` : ''}</div>
   </div>
@@ -241,47 +264,83 @@ export function evidenceBody(g, p, day) {
     <td>${x.theirs ? `<img src="${esc(x.theirs)}" alt="">` : '—'}<span class="small">в карточке продавца</span></td>
     <td>${x.mine ? `<img src="${esc(x.mine)}" alt="">` : x.mineLabel ? `<span class="small">${esc(x.mineLabel)}</span>` : '—'}<span class="small">оригинал правообладателя${x.originalSku ? ` (${esc(x.originalSku)})` : ''}</span></td>
     ${withSrc ? srcCell(x) : ''}
-    <td>${x.photo ? `${x.photo} %` : ''}${x.source?.score ? `<br><span class="small">исходник ${x.source.score} %</span>` : ''}</td>
   </tr>`).join('');
   return `<section class="doc">
   <h3>Приложение к претензии: фиксация нарушения</h3>
   <p class="small">Продавец: <b>${esc(g.name)}</b>${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
-  Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя${withSrc ? ' и исходный файл из архива правообладателя (дата создания — по данным файла)' : ''}. Последняя колонка — сходство изображений (нейросеть SSCD).</p>
-  <table class="ev${withSrc ? ' src' : ''}"><colgroup><col class="n"><col class="a"><col class="p"><col class="p">${withSrc ? '<col class="p">' : ''}<col class="s"></colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th>${withSrc ? '<th>Исходник</th>' : ''}<th>Сходство</th></tr></thead><tbody>${rows}</tbody></table>
+  Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя${withSrc ? ' и исходный файл из архива правообладателя (дата создания — по данным файла)' : ''}.</p>
+  <table class="ev${withSrc ? ' src' : ''}"><colgroup><col class="n"><col class="a"><col class="p"><col class="p">${withSrc ? '<col class="p">' : ''}</colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th>${withSrc ? '<th>Исходник</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>
   ${signBlock('evidence', g, p, `Сведения верны. Правообладатель: ${esc(p.holder || '—')}, ${esc(ru(day))}.`)}
 </section>`;
 }
 
-// Подтверждение права по исходникам (05.12.2026, Марк: «робот должен собрать доказательства моего исключительного права»):
-// к каждой копии — исходный файл из архива правообладателя: миниатюра, путь, дата создания по данным файла (EXIF/XMP),
-// дата изменения, размер и контрольная сумма SHA-256 (по ней можно доказать, что файл не меняли).
-// item.source: { rel, score, date, camera, img, size, modified, sha256 }. Пусто — если исходников нет.
+// Подтверждение права по исходникам (05.12.2026; переделано 06.12.2026, Марк: «должны быть мои доказательства, что я автор:
+// исходники, элементы — плашки, иконки; процент сходства, SHA-256 и путь к файлу убрать»).
+// По каждому исходному файлу правообладателя (один файл — один блок, даже если он у продавца в нескольких карточках):
+// что это за файл (рабочий макет, фото с камеры…), когда создан по данным самого файла, в каких артикулах продавца он стоит,
+// исходник рядом с фото продавца, три совпадающих фрагмента крупно (верх — плашка-заголовок, середина — значки и надписи,
+// низ — бейджи) и другие версии этого макета в архиве правообладателя. Полные копии файлов — в папке «исходники».
+// item.source: { rel, date, camera, img, modified, versions: [{ rel, date }] }. Пусто — если исходников нет.
+const FRAGS = [
+  ['верх: плашка, заголовок', '50% 0%'],
+  ['середина: значки, надписи', '0% 50%'],
+  ['низ: бейджи, подписи', '100% 100%'],
+];
+export function sourceKind(rel, camera) {
+  const ext = String(rel || '').split('.').pop().toLowerCase();
+  if (ext === 'psd' || ext === 'psb') return 'рабочий файл макета Photoshop (со слоями)';
+  if (ext === 'ai' || ext === 'eps') return 'рабочий файл макета Illustrator';
+  if (ext === 'fig') return 'макет Figma';
+  if (['cr2', 'cr3', 'nef', 'arw', 'dng', 'raf', 'orf', 'rw2'].includes(ext)) return 'исходная фотография с камеры (RAW)';
+  if (camera) return 'исходная фотография с камеры';
+  return 'изображение из рабочего архива макетов';
+}
 export function rightsBody(g, p, day) {
   const items = g.items.filter((x) => x.source?.rel);
   if (!items.length) return '';
-  const kb = (n) => (n ? `${Math.max(1, Math.round(n / 1024)).toLocaleString('ru-RU')} КБ` : '');
-  const rows = items.map((x, i) => {
-    const s = x.source;
-    return `<tr>
-    <td>${i + 1}</td>
-    <td><b>${esc(x.nm)}</b>${x.theirs ? `<img src="${esc(x.theirs)}" alt="">` : ''}<span class="small">фото в карточке продавца</span></td>
-    <td>${s.img ? `<img src="${esc(s.img)}" alt="">` : ''}<span class="small">исходный файл правообладателя</span></td>
-    <td class="small"><b>${esc(baseName(s.rel))}</b><br><span class="u">${esc(s.rel)}</span>
-      ${s.date ? `<br>создан (по данным файла): ${esc(ru(s.date.slice(0, 10)))}${s.date.length > 10 ? ` ${esc(s.date.slice(11))}` : ''}` : ''}
-      ${s.camera ? `<br>камера: ${esc(s.camera)}` : ''}
-      ${s.modified ? `<br>изменён: ${esc(ru(String(s.modified).slice(0, 10)))}` : ''}
-      ${s.size ? `<br>размер: ${esc(kb(s.size))}` : ''}
-      ${s.score ? `<br>сходство с фото продавца: ${s.score} %` : ''}
-      ${s.sha256 ? `<br><span class="u">SHA-256: ${esc(s.sha256)}</span>` : ''}</td>
-  </tr>`;
+  // Один исходник — один блок.
+  const by = new Map();
+  for (const x of items) {
+    const b = by.get(x.source.rel) || { s: x.source, items: [] };
+    b.items.push(x);
+    by.set(x.source.rel, b);
+  }
+  const blocks = [...by.values()];
+  // Картинки — классами (одна картинка в документе один раз, а фрагменты — её же части).
+  const css = blocks.map((b, i) => [
+    b.s.img ? `.s${i}{background-image:url("${b.s.img}")}` : '',
+    b.items[0].theirs ? `.t${i}{background-image:url("${esc(b.items[0].theirs)}")}` : '',
+  ].join('')).join('');
+  const date = (d) => (d ? `${esc(ru(String(d).slice(0, 10)))}${String(d).length > 10 ? ` ${esc(String(d).slice(11, 16))}` : ''}` : '');
+  const html = blocks.map((b, i) => {
+    const s = b.s;
+    const facts = [
+      `Вид файла: ${esc(sourceKind(s.rel, s.camera))}`,
+      s.date ? `создан (по данным самого файла): ${date(s.date)}` : '',
+      s.camera ? `камера: ${esc(s.camera)}` : '',
+      s.modified ? `последнее изменение: ${date(s.modified)}` : '',
+    ].filter(Boolean).join('; ');
+    const versions = (s.versions || []).filter((v) => v.rel && v.rel !== s.rel);
+    const frags = s.img && b.items[0].theirs ? `<p class="small"><b>Совпадающие элементы</b> (слева — исходник правообладателя, справа — карточка продавца, увеличено):</p>
+      <div class="frags">${FRAGS.map(([t, pos]) => `<figure class="frag"><div class="two"><div class="crop s${i}" style="background-position:${pos}"></div><div class="crop t${i}" style="background-position:${pos}"></div></div><figcaption>${t}</figcaption></figure>`).join('')}</div>` : '';
+    return `<div class="src-block">
+    <h4>Исходник ${i + 1}: «${esc(baseName(s.rel))}»</h4>
+    <p class="small">${facts}.<br>Использован продавцом в карточках: <b>${b.items.map((x) => esc(x.nm)).join(', ')}</b>.</p>
+    <div class="src-pair">
+      <figure>${s.img ? `<img src="${esc(s.img)}" alt="">` : ''}<figcaption>исходный файл правообладателя</figcaption></figure>
+      <figure>${b.items[0].theirs ? `<img src="${esc(b.items[0].theirs)}" alt="">` : ''}<figcaption>фото в карточке продавца, артикул ${esc(b.items[0].nm)}</figcaption></figure>
+    </div>
+    ${frags}
+    ${versions.length ? `<p class="small">Другие версии этого макета в архиве правообладателя (подтверждают ход работы над ним): ${versions.map((v) => `«${esc(baseName(v.rel))}»${v.date ? ` — ${date(v.date)}` : ''}`).join('; ')}.</p>` : ''}
+  </div>`;
   }).join('');
-  return `<section class="doc">
-  <h3>Подтверждение исключительного права: исходные файлы</h3>
+  return `<section class="doc"><style>${css}</style>
+  <h3>Подтверждение исключительного права: исходные файлы правообладателя</h3>
   <p class="small">Правообладатель: <b>${esc(p.holder || '—')}</b>. Продавец: ${esc(g.name)}${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Дата составления: ${esc(ru(day))}.
-  Изображения, размещённые продавцом, созданы правообладателем: ниже к каждому из них приложен исходный файл из архива правообладателя
-  (рабочие файлы дизайна и фотографии) с датой создания по данным самого файла. Исходные файлы в полном размере хранятся у правообладателя
-  и будут предоставлены по запросу; копии приложены к обращению.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
-  <table class="ev src rights"><colgroup><col class="n"><col class="p"><col class="p"><col class="a"></colgroup><thead><tr><th>№</th><th>Артикул, фото продавца</th><th>Исходник</th><th>Сведения о файле</th></tr></thead><tbody>${rows}</tbody></table>
+  Изображения в карточках продавца созданы правообладателем. Ниже — исходные файлы из рабочего архива правообладателя
+  (макеты, фотографии) с датой создания по данным самих файлов, рядом — фото продавца и совпадающие элементы дизайна крупно.
+  Копии исходных файлов приложены к обращению; оригиналы в полном размере хранятся у правообладателя и будут предоставлены по запросу.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
+  ${html}
   ${signBlock('rights', g, p, '')}
 </section>`;
 }
