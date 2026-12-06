@@ -17,6 +17,8 @@ import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
 import { runSources, thumbPath, sourceErrors, sourceFull, lastSources } from './sources.js';
 import { prepareClaims, ClaimFiller, claimsRoot, openFolder, openClaimsFolder, claimsZip, recheckKnown } from './wb-claims.js';
+import { signClaims, loadSignature, checkSignaturePath } from './sign.js';
+import { encodePng } from '../src/common/sources.js';
 
 const PORT = 3421;
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -169,7 +171,24 @@ const filler = new ClaimFiller({
 const recheck = { running: false, text: '', stop: false };
 // Исходники (04.12.2026): указатель папки исходников и подбор файла к каждой копии.
 const sources = { busy: false, phase: '', done: 0, total: 0, text: '', stop: false };
-function claimsStatus() { return { ...claims, fill: filler.status(), recheck: { ...recheck }, sources: { ...sources }, root: claimsRoot(loadConfig()) }; }
+// Робот подписи (этап 5, 06.12.2026).
+const signing = { busy: false, text: '', done: 0, total: 0, stop: false };
+function claimsStatus() {
+  const c = loadConfig();
+  return {
+    ...claims, fill: filler.status(), recheck: { ...recheck }, sources: { ...sources }, root: claimsRoot(c),
+    sign: { ...signing, file: c.signature, ok: c.signature ? checkSignaturePath(c.signature).ok : false, autoSign: c.autoSign }, wbSend: c.wbSend,
+  };
+}
+function startSign(cfg, only = '') {
+  if (signing.busy) return false;
+  Object.assign(signing, { busy: true, stop: false, done: 0, total: 0, text: 'Подписываю проверенные документы…' });
+  signClaims({ call: (q, m, b) => serverCall(cfg, q, m, b), chromePath: cfg.browser, cfg, only, state: signing, log: (m) => { signing.text = m; console.log(m); } })
+    .then((r) => { signing.text = r.text; })
+    .catch((e) => { signing.text = `Не получилось: ${e.message}`; })
+    .finally(() => { signing.busy = false; });
+  return true;
+}
 function startSources(cfg) {
   if (sources.busy || claims.busy) return false;
   Object.assign(sources, { busy: true, stop: false, phase: '', done: 0, total: 0, text: 'Читаю папку исходников…' });
@@ -329,7 +348,9 @@ const server = http.createServer(async (req, res) => {
       try {
         const st = await serverCall(cfg, '/api/ozon/wb-claims');
         const row = st.rows.find((r) => r.key === url.searchParams.get('key'));
-        const f = ['претензия-для-подписи.pdf', 'доказательства.pdf', 'права-исходники.pdf'].find((x) => x === url.searchParams.get('f'));
+        let f = ['претензия-для-подписи.pdf', 'претензия-подписана.pdf', 'доказательства.pdf', 'права-исходники.pdf'].find((x) => x === url.searchParams.get('f'));
+        // После подписи (этап 5) претензия называется «претензия-подписана.pdf».
+        if (f === 'претензия-для-подписи.pdf' && row?.folder && !existsSync(path.join(row.folder, f)) && existsSync(path.join(row.folder, 'претензия-подписана.pdf'))) f = 'претензия-подписана.pdf';
         const full = row?.folder && f ? path.join(row.folder, f) : '';
         // Почему нет «права-исходники.pdf» (06.12.2026, Марк: «не вижу файл») — сказать прямо, что делать.
         if (f === 'права-исходники.pdf' && full && !existsSync(full)) {
@@ -360,6 +381,58 @@ const server = http.createServer(async (req, res) => {
         if (!entry) return send(res, 404, { error: 'Нет такого продавца в журнале — сначала «Подготовить документы»' });
         filler.chromePath = cfg.browser;
         filler.fill({ entry, profile: st.profile, root: claimsRoot(cfg) }).catch(() => {});
+        return send(res, 200, claimsStatus());
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    // Этап 5 — подпись: настройки (файл подписи, сразу после «Проверено», режим отправки), просмотр, запуск.
+    if (p === '/api/pc/wb/sign/settings' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      if (b.signature !== undefined) {
+        const f = String(b.signature || '').trim();
+        if (f) {
+          const chk = checkSignaturePath(f);
+          if (!chk.ok) return send(res, 400, { error: `${chk.error}: ${chk.file}` });
+          try { await loadSignature(chk.file, cfg.browser); } catch (e) { return send(res, 400, { error: e.message }); }
+          cfg.signature = chk.file;
+        } else cfg.signature = '';
+      }
+      if (b.autoSign !== undefined) cfg.autoSign = Boolean(b.autoSign);
+      if (b.wbSend !== undefined) cfg.wbSend = b.wbSend === 'live' ? 'live' : 'dry';
+      saveConfig(cfg);
+      return send(res, 200, claimsStatus());
+    }
+    if (p === '/api/pc/wb/sign/preview' && req.method === 'GET') {
+      try {
+        const sig = await loadSignature(cfg.signature, cfg.browser);
+        // Подпись на белом — как она ляжет на лист (после обрезки полей и удаления фона).
+        const rgb = Buffer.alloc(sig.w * sig.h * 3);
+        for (let i = 0; i < sig.w * sig.h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round((sig.rgb[i * 3 + c] * sig.alpha[i] + 255 * (255 - sig.alpha[i])) / 255);
+        return send(res, 200, encodePng(sig.w, sig.h, rgb), 'image/png');
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    if (p === '/api/pc/wb/sign/run' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      if (b.stop) { signing.stop = true; return send(res, 200, claimsStatus()); }
+      if (b.auto && !cfg.autoSign) return send(res, 200, claimsStatus());
+      if (!cfg.signature) return send(res, 400, { error: 'Сначала укажите файл подписи («Подпись (факсимиле)»)' });
+      if (!startSign(cfg, String(b.only || ''))) return send(res, 409, { error: 'Робот подписи уже работает' });
+      return send(res, 200, claimsStatus());
+    }
+    // Этап 6 — отправка подписанных в форму ВБ. «По-настоящему» — только если так выбрано в настройке
+    // И страница передала подтверждение словом ОТПРАВИТЬ (Марк вводит его сам перед каждой отправкой).
+    if (p === '/api/pc/wb/claims/send' && req.method === 'POST') {
+      let b = {}; try { b = JSON.parse((await rawBody(req, 10_000)).toString() || '{}'); } catch { /* пусто */ }
+      if (b.stop) { if (filler.queue) filler.queue.stop = true; return send(res, 200, claimsStatus()); }
+      const mode = b.mode === 'live' ? 'live' : 'dry';
+      if (mode === 'live' && cfg.wbSend !== 'live') return send(res, 400, { error: 'Отправка по-настоящему выключена: в настройке отправки выбран «Пробный прогон»' });
+      if (mode === 'live' && String(b.confirm || '').trim().toUpperCase() !== 'ОТПРАВИТЬ') return send(res, 400, { error: 'Для отправки по-настоящему введите слово ОТПРАВИТЬ' });
+      if (filler.state.running || filler.queue?.running) return send(res, 409, { error: 'Робот уже заполняет форму ВБ' });
+      try {
+        const st = await serverCall(cfg, '/api/ozon/wb-claims');
+        const entries = st.rows.filter((r) => (r.status === 'signed' || (r.status === 'filled' && r.signedAt)) && (!b.only || r.key === b.only));
+        if (!entries.length) return send(res, 400, { error: 'Отправлять нечего: нет подписанных продавцов (этап 5)' });
+        filler.chromePath = cfg.browser;
+        filler.sendQueue({ entries, profile: st.profile, root: claimsRoot(cfg), mode }).catch((e) => { if (filler.queue) filler.queue.text = `Не получилось: ${e.message}`; });
         return send(res, 200, claimsStatus());
       } catch (e) { return send(res, 400, { error: e.message }); }
     }

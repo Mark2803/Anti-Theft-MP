@@ -11,9 +11,12 @@
 //
 // Здесь — чистые функции (без файлов и сети, покрыты тестами): кого включить, текст претензии и
 // приложения с доказательствами (HTML → PDF делает приложение на компьютере), журнал сроков.
-// Подпись робот НЕ ставит (ни картинку, ни факсимиле) и кнопку «Отправить» на ВБ НЕ нажимает.
+// Подпись (06.12.2026, просьба Марка): в документах есть невидимые метки «место для подписи» (`sigSlot`) —
+// по ним робот подписи (pc/sign.js, src/common/facsimile.js) ставит факсимиле после проверки документов (этап 4).
+// Кнопку «Отправить» на ВБ робот нажимает только в режиме «по-настоящему» (настройка в окне приложения, этап 6).
 
 import { SOURCES_DEFAULT_DIR, baseName } from './sources.js';
+import { SLOT_PREFIX } from './facsimile.js';
 
 // Срок ответа продавца, календарных дней.
 export const CLAIM_DAYS = 10;
@@ -150,6 +153,7 @@ p { margin: 0 0 2.2mm; text-align: justify; }
 ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .end { page-break-inside: avoid; }
 .sign { margin-top: 9mm; display: grid; grid-template-columns: 1fr 1fr; gap: 6mm 10mm; align-items: end; }
+.sign-slot { display: block; height: 20mm; color: transparent; text-decoration: none; }
 .sign .cap { font-size: 9pt; text-align: center; border-top: 1px solid #000; padding-top: 1mm; }
 .seal { margin-top: 4mm; }
 .ev { width: 100%; border-collapse: collapse; font-size: 10pt; table-layout: fixed; }
@@ -163,12 +167,31 @@ ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .small { font-size: 9.5pt; color: #333; }
 `;
 
+// Место для факсимиле: внутренняя ссылка на саму себя. В PDF от Chrome это аннотация с координатами — по ней робот
+// подписи находит место на нужной странице. kind — вид документа, g — продавец (метки разных продавцов не совпадают).
+export function sigSlot(kind, g) {
+  let h = 2166136261;
+  for (const ch of String(g?.key || g?.name || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const id = `${SLOT_PREFIX}-${kind}-${h.toString(36)}`;
+  return `<a class="sign-slot" id="${id}" href="#${id}">&nbsp;</a>`;
+}
+
+// Блок подписи внизу приложений (доказательства, права): место для подписи, ФИО и должность.
+function signBlock(kind, g, p, lead) {
+  return `<div class="end">${lead ? `<p class="small">${lead}</p>` : ''}
+  <div class="sign">
+    <div>${sigSlot(kind, g)}</div><div><br></div>
+    <div class="cap">подпись</div>
+    <div class="cap">${p.signer ? esc(p.signer) : 'Ф.И.О.'}${p.position ? `, ${esc(p.position)}` : ''}</div>
+  </div></div>`;
+}
+
 export function htmlPage(title, body) {
   return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}</style></head><body>${body}</body></html>`;
 }
 
 // Претензия продавцу по шаблону ВБ («Претензия о нарушении исключительного права»).
-// Подпись — пустая линия: подписывает Марк ручкой. Дата — день подготовки (её можно исправить ручкой).
+// Подпись — пустое место с меткой: робот подписи ставит туда факсимиле (или Марк подписывает ручкой). Дата — день подготовки.
 export function claimBody(g, p, day) {
   const nms = g.items.map((x) => x.nm);
   const att = String(p.attachments || '').split('\n').map((x) => x.trim()).filter(Boolean);
@@ -193,7 +216,7 @@ export function claimBody(g, p, day) {
   <div class="end">
   <p>${ruLong(day)}</p>
   <div class="sign">
-    <div><br></div><div><br></div>
+    <div>${sigSlot('claim', g)}</div><div><br></div>
     <div class="cap">подпись</div>
     <div class="cap">${p.signer ? esc(p.signer) : 'Ф.И.О.'}${p.position ? `, ${esc(p.position)}` : ''}</div>
   </div>
@@ -225,6 +248,7 @@ export function evidenceBody(g, p, day) {
   <p class="small">Продавец: <b>${esc(g.name)}</b>${g.id ? ` (номер продавца ${esc(g.id)})` : ''}. Правообладатель: ${esc(p.holder || '—')}. Дата фиксации: ${esc(ru(day))}.
   Слева — фото из карточки продавца на Wildberries, справа — оригинал правообладателя${withSrc ? ' и исходный файл из архива правообладателя (дата создания — по данным файла)' : ''}. Последняя колонка — сходство изображений (нейросеть SSCD).</p>
   <table class="ev${withSrc ? ' src' : ''}"><colgroup><col class="n"><col class="a"><col class="p"><col class="p">${withSrc ? '<col class="p">' : ''}<col class="s"></colgroup><thead><tr><th>№</th><th>Артикул и ссылка</th><th>Фото продавца</th><th>Оригинал</th>${withSrc ? '<th>Исходник</th>' : ''}<th>Сходство</th></tr></thead><tbody>${rows}</tbody></table>
+  ${signBlock('evidence', g, p, `Сведения верны. Правообладатель: ${esc(p.holder || '—')}, ${esc(ru(day))}.`)}
 </section>`;
 }
 
@@ -258,7 +282,7 @@ export function rightsBody(g, p, day) {
   (рабочие файлы дизайна и фотографии) с датой создания по данным самого файла. Исходные файлы в полном размере хранятся у правообладателя
   и будут предоставлены по запросу; копии приложены к обращению.${p.rightDoc ? ` Право подтверждается также: ${esc(p.rightDoc)}.` : ''}</p>
   <table class="ev src rights"><colgroup><col class="n"><col class="p"><col class="p"><col class="a"></colgroup><thead><tr><th>№</th><th>Артикул, фото продавца</th><th>Исходник</th><th>Сведения о файле</th></tr></thead><tbody>${rows}</tbody></table>
-  <div class="end"><p>${esc(p.position || '')} ____________________ / ${esc(p.signer || '____________________')} /</p></div>
+  ${signBlock('rights', g, p, '')}
 </section>`;
 }
 
@@ -273,13 +297,14 @@ export function readmeText(g, p, day) {
     `Жалоба на продавца «${g.name}»${g.id ? ` (номер продавца ${g.id})` : ''}, подготовлено ${ru(day)}.`,
     `Артикулов: ${g.items.length}.`,
     '',
-    'Что сделать:',
-    '1. Распечатайте «претензия-для-подписи.pdf» (или общий файл «ВСЕ претензии для печати.pdf» в папке дня).',
-    '2. Подпишите ручкой. Электронную подпись и вставленную картинку подписи ВБ не принимает.',
-    '3. Отсканируйте подписанную претензию и положите сюда файлом «подписанная.pdf» (подойдёт и .jpg / .png со словом «подпис» в имени).',
-    '4. В окне «Антивор» → вкладка «Wildberries» → «Жалобы на продавцов ВБ» → «Заполнить форму ВБ» у этого продавца.',
-    '   Робот заполнит форму и остановится. Проверьте всё, поставьте галочку согласия и нажмите «Отправить» сами.',
-    '5. Если отправляли без робота — нажмите «Подано» в том же списке, чтобы пошёл отсчёт 10 дней.',
+    'Что дальше (этапы 4–6, окно «Антивор» → вкладка «Wildberries» → «Жалобы на продавцов ВБ»):',
+    '4. Проверьте документы этой папки и нажмите «Проверено» у продавца.',
+    '5. Робот подписи поставит факсимиле в «претензия-для-подписи.pdf» (станет «претензия-подписана.pdf»),',
+    '   «доказательства.pdf» и «права-исходники.pdf». Файл подписи указывается в окне приложения.',
+    '   Без факсимиле: распечатайте претензию, подпишите ручкой и положите скан сюда файлом со словом «подпис» в имени.',
+    '6. «Отправить подписанные в ВБ» — робот заполнит форму ВБ по каждому продавцу. Отправит сам только в режиме',
+    '   «По-настоящему»; в режиме «Пробный прогон» он всё заполнит и остановится перед «Отправить».',
+    'Если отправляли без робота — нажмите «Подано» в том же списке, чтобы пошёл отсчёт 10 дней.',
     '',
     'Форма ВБ: https://seller.wildberries.ru/copyright-owner/new-appeal',
     '  Жалоба на нарушение: «Авторских прав – текста, фото, дизайна и пр.»',
@@ -291,11 +316,15 @@ export function readmeText(g, p, day) {
 }
 
 // --- Журнал жалоб (сроки) ---
-// Запись: { key, id, name, nms, folder, preparedAt, filledAt, filedAt, deadline, ticket, closedAt, status, history[] }
-// status: prepared — документы готовы; filled — робот заполнил форму, ждёт «Отправить»; filed — подано, идёт срок;
+// Запись: { key, id, name, nms, folder, preparedAt, checkedAt, signedAt, filledAt, filedAt, deadline, ticket, closedAt, status, history[] }
+// status (06.12.2026 — шесть этапов, см. claimStages): prepared — документы готовы, ждут проверки Марка (этап 4);
+//         checked — Марк проверил, ждут подписи (этап 5); signed — подписаны факсимиле, ждут отправки (этап 6);
+//         filled — робот заполнил форму, ждёт «Отправить»; filed — подано, идёт срок;
 //         closed — решено (продавец убрал фото / договорились / юрист ВБ ответил).
 export const CLAIM_STATUS = {
-  prepared: 'Документы готовы',
+  prepared: 'Документы готовы — проверьте',
+  checked: 'Проверено — ждёт подписи',
+  signed: 'Подписано — ждёт отправки',
   filled: 'Форма заполнена — нажмите «Отправить»',
   filed: 'Подано',
   closed: 'Закрыто',
@@ -310,8 +339,25 @@ export function markClaim(log, key, action, opt = {}) {
   if (Array.isArray(opt.nms) && opt.nms.length) e.nms = [...new Set([...(action === 'prepared' ? [] : e.nms || []), ...opt.nms.map(String)])];
   if (action === 'prepared') {
     // Новая подготовка после закрытой/поданной жалобы — новый круг.
-    Object.assign(e, { status: 'prepared', preparedAt: day, folder: opt.folder || '', filledAt: '', filedAt: '', deadline: '', ticket: '', closedAt: '' });
+    Object.assign(e, { status: 'prepared', preparedAt: day, folder: opt.folder || '', checkedAt: '', signedAt: '', filledAt: '', filedAt: '', deadline: '', ticket: '', closedAt: '' });
     e.history.push({ at: day, text: `Документы подготовлены (${e.nms.length} арт.)` });
+  } else if (action === 'checked') {
+    // Этап 4: Марк просмотрел документы. Подписывать и отправлять можно только проверенное.
+    if (e.status !== 'prepared') throw Object.assign(new Error(`«Проверено» ставится только документам, которые ждут проверки (сейчас: ${CLAIM_STATUS[e.status] || e.status})`), { status: 409 });
+    Object.assign(e, { status: 'checked', checkedAt: day });
+    e.history.push({ at: day, text: 'Документы проверены' });
+  } else if (action === 'unchecked') {
+    if (e.status !== 'checked' && e.status !== 'signed') throw Object.assign(new Error('Снять «Проверено» можно только до отправки'), { status: 409 });
+    Object.assign(e, { status: 'prepared', checkedAt: '', signedAt: '' });
+    e.history.push({ at: day, text: 'Отметка «Проверено» снята — документы снова ждут проверки' });
+  } else if (action === 'signed') {
+    // Этап 5: робот подписи поставил факсимиле (только после «Проверено»).
+    if (e.status !== 'checked') throw Object.assign(new Error('Подписываются только проверенные документы'), { status: 409 });
+    Object.assign(e, { status: 'signed', signedAt: day });
+    e.history.push({ at: day, text: `Подписано факсимиле${opt.note ? `: ${String(opt.note).slice(0, 200)}` : ''}` });
+  } else if (action === 'dry') {
+    // Пробный прогон отправки (этап 6): статус не меняется, только запись в истории.
+    e.history.push({ at: day, text: `Пробная отправка: форма заполнена, «Отправить» не нажата${opt.note ? ` (${String(opt.note).slice(0, 200)})` : ''}` });
   } else if (action === 'filled') {
     if (e.status !== 'filed' && e.status !== 'closed') e.status = 'filled';
     e.filledAt = day;
@@ -330,14 +376,14 @@ export function markClaim(log, key, action, opt = {}) {
   } else {
     throw Object.assign(new Error('Неизвестное действие'), { status: 400 });
   }
-  if (opt.note !== undefined && action !== 'closed') e.note = String(opt.note).slice(0, 300);
+  if (opt.note !== undefined && !['closed', 'signed', 'dry'].includes(action)) e.note = String(opt.note).slice(0, 300);
   e.history = e.history.slice(-30);
   return { ...log, [key]: e };
 }
 
 // Строки для таблицы на странице: сколько дней осталось, просрочено ли. Сначала то, что требует действия.
 export function claimRows(log, today) {
-  const order = { overdue: 0, filled: 1, prepared: 2, filed: 3, closed: 4 };
+  const order = { overdue: 0, filled: 1, signed: 2, checked: 3, prepared: 4, filed: 5, closed: 6 };
   return Object.values(log || {}).map((e) => {
     let left = null; let phase = e.status;
     if (e.status === 'filed' && e.deadline) {
@@ -348,7 +394,9 @@ export function claimRows(log, today) {
       ? 'Срок ответа прошёл. Если продавец не ответил или ответ не устроил — в кабинете ВБ («Исходящие») нажмите «Ответ некорректен»: обращение уйдёт юристам ВБ (до 30 дней).'
       : phase === 'filed' ? `Продавец должен ответить до ${ru(e.deadline)}${left === 0 ? ' (сегодня)' : ` — осталось ${left} дн.`}`
         : phase === 'filled' ? 'Робот заполнил форму. Проверьте и нажмите «Отправить» в окне ВБ, затем — «Подано».'
-          : phase === 'prepared' ? 'Распечатайте, подпишите, отсканируйте в папку продавца, затем «Заполнить форму ВБ».'
+          : phase === 'prepared' ? 'Этап 4: откройте документы, проверьте и нажмите «Проверено». Подпись робот поставит сам (этап 5).'
+            : phase === 'checked' ? 'Этап 5: робот подписи поставит факсимиле (укажите файл подписи в окне приложения) — или «Подписать проверенные».'
+              : phase === 'signed' ? 'Этап 6: «Отправить подписанные в ВБ» — робот заполнит форму и отправит (или пробный прогон, по настройке).'
             : '';
     return { ...e, phase, left, hint, statusText: phase === 'overdue' ? 'Срок ответа прошёл' : CLAIM_STATUS[e.status] || e.status };
   }).sort((a, b) => (order[a.phase] ?? 9) - (order[b.phase] ?? 9) || String(a.deadline || a.preparedAt || '').localeCompare(String(b.deadline || b.preparedAt || '')));
@@ -411,4 +459,44 @@ export function recheckTargets(suspects, { onlyComplained = false } = {}) {
     .filter((s) => isWb(s) && s.state !== 'removed' && !s.archived && (s.status === 'complained' || (!onlyComplained && s.status === 'confirmed')))
     .sort((a, b) => String(a.lastCheckAt || '').localeCompare(String(b.lastCheckAt || '')))
     .map((s) => ({ sku: String(s.sku), nm: nmOf(s), url: s.url || `https://www.wildberries.ru/catalog/${nmOf(s)}/detail.aspx` }));
+}
+
+// --- Шесть этапов «Антивора» на ВБ (06.12.2026, просьба Марка) ---
+// 1 поиск копий → 2 ручной контроль (Y/N) → 3 документы → 4 проверка документов → 5 подпись факсимиле → 6 отправка в форму ВБ.
+// Для полосы этапов на странице: сколько на каждом этапе ждёт и что нажать. suspects — все находки, log — журнал жалоб,
+// ready — продавцы, готовые к документам (claimGroups().groups).
+export const STAGES = [
+  { n: 1, id: 'search', title: 'Поиск копий' },
+  { n: 2, id: 'review', title: 'Ручной контроль (Y / N)' },
+  { n: 3, id: 'prepare', title: 'Документы' },
+  { n: 4, id: 'check', title: 'Проверка документов' },
+  { n: 5, id: 'sign', title: 'Подпись факсимиле' },
+  { n: 6, id: 'send', title: 'Отправка в форму ВБ' },
+];
+export function claimStages(suspects, log, ready = []) {
+  const wb = Object.values(suspects || {}).filter((s) => isWb(s) && !s.archived);
+  const entries = Object.values(log || {});
+  const by = (st) => entries.filter((e) => e.status === st).length;
+  // Продавцы, у которых документы ещё не готовили или находки добавились после подготовки.
+  const fresh = ready.filter((g) => {
+    const e = log?.[g.key];
+    return !e || e.status === 'closed' || (e.status !== 'filed' && (g.items || []).some((x) => !(e.nms || []).includes(x.nm)));
+  });
+  const wait = {
+    search: 0,
+    review: wb.filter((s) => s.status === 'new' && s.state !== 'removed').length,
+    prepare: fresh.length,
+    check: by('prepared'),
+    sign: by('checked'),
+    send: by('signed') + by('filled'),
+  };
+  const info = {
+    search: `найдено копий: ${wb.length}`,
+    review: `подтверждено: ${wb.filter((s) => s.status === 'confirmed' || s.status === 'complained').length}`,
+    prepare: `готовы к документам продавцов: ${ready.length}`,
+    check: `ждут проверки: ${wait.check}`,
+    sign: `ждут подписи: ${wait.sign}`,
+    send: `подано: ${by('filed') + by('closed')}`,
+  };
+  return STAGES.map((x) => ({ ...x, wait: wait[x.id], info: info[x.id] }));
 }

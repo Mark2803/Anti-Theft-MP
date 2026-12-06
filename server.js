@@ -17,7 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
-import { normalizeProfile, profileGaps, claimGroups, markClaim, claimRows, claimStats, statsCsv, recheckTargets } from './src/common/wb-claims.js';
+import { normalizeProfile, profileGaps, claimGroups, markClaim, claimRows, claimStats, statsCsv, recheckTargets, claimStages } from './src/common/wb-claims.js';
 import { mergeMatches, chooseSource, pickSource } from './src/common/sources.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
@@ -505,10 +505,13 @@ const server = http.createServer(async (req, res) => {
           const profile = normalizeProfile(await readJson(FILES.wbClaimProfile, {}));
           const { groups, noSeller } = await readyGroups();
           const log = await readJson(FILES.wbClaims, {});
+          const suspects = await readJson(FILES.suspects, {});
           return send(res, 200, {
             profile, gaps: profileGaps(profile), today: mskDate(),
             rows: claimRows(log, mskDate()),
-            stats: claimStats(log, await readJson(FILES.suspects, {})),
+            stats: claimStats(log, suspects),
+            // Шесть этапов (06.12.2026): сколько ждёт на каждом — для полосы этапов на вкладке ВБ.
+            stages: claimStages(suspects, log, groups),
             ready: groups.map((g) => ({ key: g.key, id: g.id, name: g.name, count: g.items.length })), noSeller,
           });
         }

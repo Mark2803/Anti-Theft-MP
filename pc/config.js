@@ -34,6 +34,11 @@ export function loadConfig() {
     schedule: { enabled: Boolean(c.schedule?.enabled), time: /^\d{2}:\d{2}$/.test(c.schedule?.time || '') ? c.schedule.time : '21:00' },
     // Расписание робота Wildberries (02.12.2026) — отдельное, по умолчанию через 3 часа после Ozon.
     scheduleWb: { enabled: Boolean(c.scheduleWb?.enabled), time: /^\d{2}:\d{2}$/.test(c.scheduleWb?.time || '') ? c.scheduleWb.time : '00:00' },
+    // Жалобы ВБ, этапы 5–6 (06.12.2026): файл факсимильной подписи, подписывать ли сразу после «Проверено»,
+    // и режим отправки в форму ВБ: dry — пробный прогон (не нажимает «Отправить»), live — по-настоящему.
+    signature: typeof c.signature === 'string' ? c.signature : '',
+    autoSign: c.autoSign !== false,
+    wbSend: c.wbSend === 'live' ? 'live' : 'dry',
   };
 }
 
