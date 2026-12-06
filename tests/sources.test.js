@@ -182,3 +182,27 @@ test('папка товара и элементы из «Исходников»:
   assert.deepEqual(teaElements(files, byMaket).map((e) => e.rel.split('\\').pop()), ['Китай.png', 'Smola GABA 1.png']);
   assert.deepEqual(teaElements(files, byMaket, { vec: [1, 0] }).map((e) => e.rel.split('\\').pop()), ['Smola GABA 1.png', 'Китай.png']);
 });
+
+test('элементы: без файлов другой карточки и новее макета (Марк: «3, 4, 8 — от Габы лом»)', async () => {
+  const { teaFolders, teaFolderFor, teaElements, teaIcons } = await import('../src/common/sources.js');
+  const P = 'Карточки товара\\Ай Тиа\\Смола ГАБА\\';
+  const jul = Date.parse('2026-07-08T10:00:00Z'); const aug = Date.parse('2026-08-28T15:00:00Z');
+  const files = {
+    [`${P}Исходники\\Элементы\\Китай.png`]: { mtime: jul },
+    [`${P}Исходники\\Элементы\\Smola GABA 1.png`]: { mtime: jul },
+    [`${P}Исходники\\лом.png`]: { mtime: jul },             // имя другой карточки («Смола Габы лом»), даже если старый
+    [`${P}Исходники\\Скидка.png`]: { mtime: jul },          // «Смола Габы Титул Скидка»
+    [`${P}Исходники\\20260828_153408.jpg`]: { mtime: aug + 1e6, date: '2026-08-28T15:34:08' }, // снят после макета
+    [`${P}Карточки\\Смола Габы Титул 10.png`]: { mtime: Date.parse('2026-07-18T12:00:00Z') },
+    [`${P}Карточки\\Смола Габы лом.png`]: { mtime: aug },
+    [`${P}Карточки\\Смола Габы Титул Скидка.png`]: { mtime: aug },
+  };
+  const maket = { rel: `${P}Карточки\\Смола Габы Титул 10.png` };
+  const f = teaFolderFor(teaFolders(Object.keys(files)), { sourceRel: maket.rel });
+  assert.deepEqual(teaElements(files, f, { maket }).map((e) => e.rel.split('\\').pop()), ['Китай.png', 'Smola GABA 1.png']);
+  // Макет «лом»: «лом.png» и фото 28.08 — его, «Скидка» — нет.
+  const lom = { rel: `${P}Карточки\\Смола Габы лом.png` };
+  assert.deepEqual(teaElements(files, f, { maket: lom }).map((e) => e.rel.split('\\').pop()).sort(), ['20260828_153408.jpg', 'Smola GABA 1.png', 'Китай.png', 'лом.png'].sort());
+  // Плашки новее макета не берём.
+  assert.deepEqual(teaIcons([{ rel: 'a', mtime: jul }, { rel: 'b', mtime: aug }], { mtime: Date.parse('2026-07-18T12:00:00Z') }).map((x) => x.rel), ['a']);
+});

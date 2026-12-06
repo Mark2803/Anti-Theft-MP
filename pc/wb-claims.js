@@ -24,7 +24,8 @@ import { HOME } from './config.js';
 import { GONE_RE } from './review.js';
 import { zipStore } from '../src/common/zip.js';
 import { runSources, thumbPath, sourceFull, SOURCE_FILES } from './sources.js';
-import { baseName, teaFolders, teaFolderFor, teaElements, unpackVec } from '../src/common/sources.js';
+import { baseName, teaFolders, teaFolderFor, teaElements, teaIcons, unpackVec } from '../src/common/sources.js';
+import { iconsOnMakets } from './icons.js';
 import {
   claimBody, evidenceBody, rightsBody, htmlPage, wordDoc, readmeText, folderName, profileGaps, docSlot, WB_FORM,
 } from '../src/common/wb-claims.js';
@@ -111,6 +112,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
       const dir = path.join(dayDir, folderName(i, g));
       mkdirSync(dir, { recursive: true });
       log(`${i + 1}/${groups.length}: «${g.name}» — ${g.items.length} арт.`);
+      try { await attachIcons(g, browser, batch.profile?.sourcesDir, log); } catch (e) { log(`Плашки из «Иконки» не проверены: ${String(e.message || e).split('\n')[0]}`); }
       attachSources(g, dir, batch.profile?.sourcesDir);
       const claim = claimBody(g, profile, day);
       all.push(claim);
@@ -164,8 +166,33 @@ function attachTea(g, srcDir) {
     const folder = teaFolderFor(folders, { sourceRel: x.source?.rel || '', titles: [x.title, x.mineLabel, x.originalTitle].filter(Boolean) });
     if (!folder) continue;
     const vec = x.theirs && copies[x.theirs] ? unpackVec(copies[x.theirs]) : null;
-    const elements = teaElements(files, folder, { vec }).map((e) => ({ ...e, img: sourceImg(e.rel, srcDir) })).filter((e) => e.img);
+    const rel = x.source?.rel || '';
+    const maket = rel ? { rel, mtime: Number(x.source.mtime) || files[rel]?.mtime || 0, date: files[rel]?.date || '' } : null;
+    const elements = teaElements(files, folder, { vec, maket }).map((e) => ({ ...e, img: sourceImg(e.rel, srcDir) })).filter((e) => e.img);
     if (elements.length) x.tea = { name: folder.name, how: folder.how, elements };
+  }
+}
+// Плашки из папки «Иконки», которые стоят на подобранном готовом макете (поиск — pc/icons.js), старше макета.
+async function attachIcons(g, browser, srcDir, log) {
+  const makets = new Map();
+  for (const x of g.items) {
+    const rel = x.source?.rel;
+    if (!rel || makets.has(rel)) continue;
+    const full = sourceFull(rel, srcDir);
+    try { makets.set(rel, { rel, full, mtime: Math.round(statSync(full).mtimeMs) }); } catch { /* макета нет на диске */ }
+  }
+  const found = await iconsOnMakets(browser, [...makets.values()], srcDir, log);
+  for (const x of g.items) {
+    const m = makets.get(x.source?.rel);
+    const list = m ? teaIcons(found.get(m.rel), { mtime: m.mtime }) : [];
+    // Сам PNG (с прозрачностью — на сером фоне видны и светлые, и тёмные плашки); миниатюра указателя — на белом.
+    const icons = list.map((f) => {
+      const full = sourceFull(f.rel, srcDir);
+      let img = '';
+      try { if (statSync(full).size < 3e6) img = `data:image/${/webp$/i.test(full) ? 'webp' : 'png'};base64,${readFileSync(full).toString('base64')}`; } catch { /* недоступен */ }
+      return { rel: f.rel, date: new Date(f.mtime).toISOString(), img };
+    }).filter((f) => f.img);
+    if (icons.length) x.icons = icons;
   }
 }
 function attachSources(g, dir, srcDir) {

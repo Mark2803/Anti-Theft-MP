@@ -187,3 +187,13 @@ test('права по исходникам: элементы из «Исходн
   assert.match(only, /Готовый макет «обложка\.psd»/);
   assert.equal(rightsBody(claimGroups({ a: wb(123456) }).groups[0], normalizeProfile({}), '2026-12-05'), '');
 });
+
+test('права-исходники: плашки из папки «Иконки» — без имён файлов, с датой', () => {
+  const g = { name: 'Магазин', id: '1', key: 'k', items: [{ nm: '111', theirs: 'data:image/png;base64,AA', tea: { name: 'Смола ГАБА', elements: [{ rel: 'x\\Исходники\\a.png', date: '2026-07-08', img: 'data:image/png;base64,AA' }] },
+    icons: [{ rel: 'Иконки\\Девушка йог.png', date: '2026-07-08T10:00:00.000Z', img: 'data:image/png;base64,BB' }, { rel: 'Иконки\\ГАМК.png', date: '2026-07-08T10:00:00.000Z', img: 'data:image/png;base64,CC' }] }] };
+  const html = rightsBody(g, normalizeProfile({ holder: 'ИП Тест' }), '2026-12-06');
+  assert.match(html, /папки правообладателя «Иконки»/);
+  assert.match(html, /плашка 1, файл от 08\.07\.2026/);
+  assert.match(html, /плашка 2/);
+  assert.doesNotMatch(html, /Девушка йог|ГАМК\.png/);
+});

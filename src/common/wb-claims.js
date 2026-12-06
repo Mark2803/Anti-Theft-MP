@@ -189,6 +189,8 @@ ol, ul { margin: 0 0 3mm; padding-left: 8mm; }
 .tea-grid .seller img { width: 100%; height: 70mm; object-fit: contain; background: #fff; border: 1px solid #ccc; display: block; }
 .els { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.5mm; }
 .els img { width: 100%; height: 38mm; object-fit: contain; background: #f4f4f4; border: 1px solid #ccc; display: block; }
+.icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2.5mm; margin: 1.5mm 0 2mm; }
+.icons img { width: 100%; height: 22mm; object-fit: contain; background: #8c8c8c; border: 1px solid #ccc; display: block; padding: 1.5mm; box-sizing: border-box; }
 `;
 
 // Место для факсимиле: внутренняя ссылка на саму себя. В PDF от Chrome это аннотация с координатами — по ней робот
@@ -280,6 +282,7 @@ export function evidenceBody(g, p, day) {
 // продавцу их взять неоткуда. Блок — на каждый товар (папку чая), даже если он у продавца в нескольких карточках:
 // фото продавца слева, элементы из «Исходников» справа (с датой создания по данным файла), ниже — готовый макет карточки
 // из архива правообладателя и его другие версии. Если папки «Исходники» у товара нет — блок по готовому макету (как раньше).
+// Плашки (06.12.2026): item.icons [{ rel, date, img }] — файлы папки «Иконки», найденные на подобранном макете.
 // item.tea: { name, elements: [{ rel, date, img }] }; item.source: { rel, date, camera, img, modified, versions: [{ rel, date }] }.
 export function sourceKind(rel, camera) {
   const ext = String(rel || '').split('.').pop().toLowerCase();
@@ -297,8 +300,9 @@ export function rightsBody(g, p, day) {
   const by = new Map();
   for (const x of items) {
     const k = x.tea?.elements?.length ? `tea:${x.tea.name}` : `src:${x.source.rel}`;
-    const b = by.get(k) || { tea: x.tea?.elements?.length ? x.tea : null, srcs: new Map(), items: [] };
+    const b = by.get(k) || { tea: x.tea?.elements?.length ? x.tea : null, srcs: new Map(), items: [], icons: new Map() };
     b.items.push(x);
+    for (const ic of x.icons || []) if (ic.rel && ic.img && !b.icons.has(ic.rel)) b.icons.set(ic.rel, ic);
     if (x.source?.rel) b.srcs.set(x.source.rel, x.source);
     by.set(k, b);
   }
@@ -312,6 +316,9 @@ export function rightsBody(g, p, day) {
       return `«${esc(baseName(s.rel))}» — ${facts}${versions.length ? `; другие версии этого макета: ${versions.map((v) => `«${esc(baseName(v.rel))}»${v.date ? ` (${date(v.date)})` : ''}`).join(', ')}` : ''}`;
     });
     const nms = `Карточки продавца: <b>${b.items.map((x) => esc(x.nm)).join(', ')}</b>.`;
+    const icons = [...b.icons.values()];
+    const iconsHtml = icons.length ? `<p class="small">Плашки и иконки на этой карточке взяты из папки правообладателя «Иконки» (файлы плашек, которыми оформлены его карточки):</p>
+    <div class="icons">${icons.map((e, k) => fig(e.img, `плашка ${k + 1}${e.date ? `, файл от ${date(String(e.date).slice(0, 10))}` : ''}`)).join('')}</div>` : '';
     if (b.tea) {
       return `<div class="src-block">
     <h4>${i + 1}. «${esc(b.tea.name)}» — исходные элементы дизайна правообладателя</h4>
@@ -321,6 +328,7 @@ export function rightsBody(g, p, day) {
       ${fig(first.theirs, `фото в карточке продавца, артикул ${esc(first.nm)}`, 'seller')}
       <div class="els">${b.tea.elements.map((e, k) => fig(e.img, `элемент ${k + 1}${e.date ? `, создан ${date(e.date)}` : ''}`)).join('')}</div>
     </div>
+    ${iconsHtml}
     ${made.length ? `<p class="small">Готовый макет карточки в архиве правообладателя: ${made.join('; ')}.</p>` : ''}
   </div>`;
     }
@@ -332,6 +340,7 @@ export function rightsBody(g, p, day) {
       ${fig(s.img, 'исходный файл правообладателя')}
       ${fig(first.theirs, `фото в карточке продавца, артикул ${esc(first.nm)}`)}
     </div>
+    ${iconsHtml}
   </div>`;
   }).join('');
   return `<section class="doc">

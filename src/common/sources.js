@@ -324,13 +324,41 @@ export function teaFolderFor(folders, { sourceRel = '', titles = [] } = {}) {
     .sort((a, b) => words(b.name).length - words(a.name).length);
   return fit[0] ? { ...fit[0], how: 'по названию' } : null;
 }
+// Время файла для сравнения «что раньше»: самая ранняя из даты съёмки/создания и даты изменения (мс).
+const fileTime = (e) => Math.min(Date.parse(e.date || '') || Infinity, Number(e.mtime) || Infinity);
+const DAY = 86_400_000;
 // Файлы-элементы папки «Исходники» товара (со всеми подпапками). files — idx.files { rel: { date, mtime, err } }.
 // Порядок: сначала самые похожие на фото продавца (если есть отпечатки), потом по дате создания. Не больше max.
-export function teaElements(files, folder, { max = 9, vec = null } = {}) {
+// maket — подобранный готовый макет { rel, mtime } (06.12.2026, Марк: «элементы 3, 4, 8 — от другой карточки, Габа лом»).
+// Элемент не берём, если:
+//  1) он новее макета (позже суток после него) — в этот макет он попасть не мог;
+//  2) его имя — слово из имени другого макета этой папки, которого нет в имени нашего («лом» → «Смола Габы лом»,
+//     «Скидка» → «Смола Габы Титул Скидка»): это элемент другой карточки.
+export function teaElements(files, folder, { max = 9, vec = null, maket = null } = {}) {
   if (!folder) return [];
   const pre = `${lower([...folder.dir, folder.src].join('/'))}/`;
+  const top = `${lower(folder.dir.join('/'))}/`;
+  const mRel = maket?.rel ? lower(parts(maket.rel).join('/')) : '';
+  const mTime = maket ? fileTime({ date: maket.date, mtime: maket.mtime ?? files?.[maket.rel]?.mtime }) : Infinity;
+  const mine = new Set(mRel ? words(baseName(maket.rel).replace(/\.\w+$/, '')) : []);
+  const otherWords = new Set();
+  for (const rel of Object.keys(files || {})) {
+    const p = lower(parts(rel).join('/'));
+    if (!p.startsWith(top) || p.startsWith(pre) || p === mRel) continue;
+    for (const w of words(baseName(rel).replace(/\.\w+$/, ''))) if (!/^\d+$/.test(w) && !mine.has(w)) otherWords.add(w);
+  }
+  const foreign = (rel) => {
+    const w = words(baseName(rel).replace(/\.\w+$/, '')).filter((x) => !/^\d+$/.test(x));
+    return w.length > 0 && w.every((x) => otherWords.has(x));
+  };
   const list = Object.entries(files || {}).filter(([rel, e]) => !e.err && lower(parts(rel).join('/')).startsWith(pre))
+    .filter(([rel, e]) => !(fileTime(e) > mTime + DAY) && !foreign(rel))
     .map(([rel, e]) => ({ rel, date: e.date || '', mtime: e.mtime || 0, score: vec && e.e ? Math.max(0, dot(vec, unpackVec(e.e))) : 0 }));
   list.sort((a, b) => b.score - a.score || String(a.date || a.mtime).localeCompare(String(b.date || b.mtime)) || a.rel.localeCompare(b.rel, 'ru'));
   return list.slice(0, max).map(({ rel, date, mtime }) => ({ rel, date, mtime }));
+}
+// Плашки из папки «Иконки», найденные на макете: только те, что старше макета (как и элементы).
+export function teaIcons(found, maket, { max = 8 } = {}) {
+  const mTime = maket ? fileTime(maket) : Infinity;
+  return (found || []).filter((f) => !(Number(f.mtime) > mTime + DAY)).slice(0, max);
 }
