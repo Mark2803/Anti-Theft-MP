@@ -17,7 +17,7 @@ import { remoteRepo } from '../src/ozon/repo.js';
 import { Review } from './review.js';
 import { runSources, thumbPath, sourceErrors, sourceFull, lastSources } from './sources.js';
 import { prepareClaims, ClaimFiller, claimsRoot, openFolder, openClaimsFolder, claimsZip, recheckKnown } from './wb-claims.js';
-import { signClaims, loadSignature, checkSignaturePath } from './sign.js';
+import { signClaims, loadSignature, checkSignaturePath, readyFolder, SIGNED_CLAIM } from './sign.js';
 import { encodePng } from '../src/common/sources.js';
 
 const PORT = 3421;
@@ -492,7 +492,14 @@ const server = http.createServer(async (req, res) => {
       // Только папки внутри папки жалоб.
       if (!path.resolve(dir).startsWith(path.resolve(claimsRoot(cfg)))) return send(res, 400, { error: 'Не та папка' });
       if (!existsSync(dir)) return send(res, 404, { error: `Папки продавца на компьютере нет (удалена или перенесена): ${dir}. Нажмите «Подготовить заново» — робот сделает её снова.` });
-      return send(res, 200, { ok: openFolder(dir) });
+      // «Папка продавца» (07.12.2026, Марк): если документы подписаны — открыть «Готовые документы» (собрать заново).
+      if (existsSync(path.join(dir, SIGNED_CLAIM))) {
+        try {
+          const ready = readyFolder(dir, claimsRoot(cfg));
+          return send(res, 200, { ok: openFolder(ready.dir), dir: ready.dir, files: ready.files, missing: ready.missing });
+        } catch (e) { console.log(`Готовые документы: ${e.message}`); }
+      }
+      return send(res, 200, { ok: openFolder(dir), dir });
     }
     // «Проверка глазами».
     if (p === '/api/pc/review/status') return send(res, 200, review.status());

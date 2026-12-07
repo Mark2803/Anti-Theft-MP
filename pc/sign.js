@@ -10,10 +10,11 @@
 //   доказательства.pdf, права-исходники.pdf — пересохранены на месте, с подписью;
 //   подпись.json — когда и какой подписью подписано, размеры файлов до подписи (отрезать до них — подписи не станет).
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, statSync, unlinkSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { signPdf, prepareSignature, countSlots } from '../src/common/facsimile.js';
+import { claimsRoot, SHARED } from './wb-claims.js';
 
 // Какие документы подписывать: файл → куда сохранить подписанный (без out — на месте).
 export const SIGN_DOCS = [
@@ -111,6 +112,36 @@ export function signFolder(dir, sig) {
   return res;
 }
 
+// «Готовые документы» (07.12.2026, просьба Марка): в папке продавца — подпапка только с тем, что уходит в ВБ:
+// три подписанных документа + выписка ЕГРЮЛ/ЕГРИП (всё из общей папки «Полномочия»). Служебные файлы остаются снаружи.
+// Папка собирается заново каждый раз: лишнего и старого в ней не остаётся. Документ с пустым местом для подписи не кладётся.
+export const READY_DIR = 'Готовые документы';
+export function readyFolder(dir, root) {
+  const out = path.join(dir, READY_DIR);
+  const res = { dir: out, files: [], missing: [] };
+  const want = [
+    { file: SIGNED_CLAIM, name: 'подписанная претензия', need: true },
+    { file: 'доказательства.pdf', name: 'доказательства', need: true },
+    { file: 'права-исходники.pdf', name: 'права-исходники', need: false },
+  ];
+  const take = [];
+  for (const w of want) {
+    const f = path.join(dir, w.file);
+    if (!existsSync(f)) { if (w.need) res.missing.push(`${w.name}: файла нет`); continue; }
+    if (countSlots(readFileSync(f))) { res.missing.push(`${w.name}: ещё не подписан`); continue; }
+    take.push(f);
+  }
+  const auth = path.join(root, SHARED.authority);
+  const authFiles = existsSync(auth) ? readdirSync(auth).filter((n) => !/^ПРОЧТИ/i.test(n) && !n.startsWith('~$') && !n.startsWith('.')).map((n) => path.join(auth, n)).filter((f) => statSync(f).isFile()) : [];
+  if (!authFiles.length) res.missing.push(`выписка ЕГРЮЛ: папка «${SHARED.authority}» пустая`);
+  take.push(...authFiles);
+  mkdirSync(out, { recursive: true });
+  const names = new Set(take.map((f) => path.basename(f)));
+  for (const n of readdirSync(out)) { const f = path.join(out, n); if (!names.has(n) && statSync(f).isFile()) unlinkSync(f); }
+  for (const f of take) { copyFileSync(f, path.join(out, path.basename(f))); res.files.push(path.basename(f)); }
+  return res;
+}
+
 // Сколько мест для подписи осталось в документах папки (для подсказки на странице).
 export function folderSlots(dir) {
   let n = 0;
@@ -137,6 +168,9 @@ export async function signClaims({ call, chromePath, cfg, only = '', state = {},
     if (res.errors.length) problems.push(`«${r.name}»: ${res.errors.join('; ')}`);
     if (res.old.length && !claimOk) problems.push(`«${r.name}»: в документах нет места для подписи (сделаны старой версией) — «Подготовить документы» заново`);
     if (!claimOk) { log(`Подпись: «${r.name}» — претензия не подписана`); continue; }
+    let ready = null;
+    try { ready = readyFolder(r.folder, claimsRoot(cfg)); } catch (e) { problems.push(`«${r.name}»: папка «${READY_DIR}» не собрана — ${e.message}`); }
+    if (ready?.missing.length) problems.push(`«${r.name}», «${READY_DIR}»: ${ready.missing.join('; ')}`);
     await call('/api/ozon/wb-claims/mark', 'POST', { key: r.key, action: 'signed', note: res.signed.join(', ') || 'уже было' });
     ok.push(r.name);
     log(`Подпись ${state.done}/${list.length}: «${r.name}» — ${res.signed.length ? `подписано: ${res.signed.join(', ')}` : 'уже было подписано'}`);

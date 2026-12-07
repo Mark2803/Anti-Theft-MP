@@ -16,7 +16,7 @@
 //    «Отправить» и НЕ нажимать; «По-настоящему» — нажать «Отправить», дождаться подтверждения ВБ, отметить «Подано».
 //    По-настоящему отправляется только полный пакет: если чего-то не хватает — продавец пропускается, очередь останавливается.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, readdirSync, statSync, readFileSync, copyFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -111,6 +111,9 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
       const g = groups[i];
       const dir = path.join(dayDir, folderName(i, g));
       mkdirSync(dir, { recursive: true });
+      // Подготовка заново: старая подпись и «Готовые документы» больше не годятся (07.12.2026).
+      for (const f of ['претензия-подписана.pdf', 'подпись.json']) rmSync(path.join(dir, f), { force: true });
+      rmSync(path.join(dir, 'Готовые документы'), { recursive: true, force: true });
       log(`${i + 1}/${groups.length}: «${g.name}» — ${g.items.length} арт.`);
       try { await attachIcons(g, browser, batch.profile?.sourcesDir, log); } catch (e) { log(`Плашки из «Иконки» не проверены: ${String(e.message || e).split('\n')[0]}`); }
       attachSources(g, dir, batch.profile?.sourcesDir);

@@ -589,7 +589,11 @@ $('#claims-body').addEventListener('click', async (e) => {
       claimsWatch();
       return;
     }
-    if (act === 'folder') { await api('pc/wb/claims/open', { method: 'POST', body: JSON.stringify({ dir: row?.folder || '' }) }).catch((err) => toast(err.message, 8000)); return; }
+    if (act === 'folder') {
+      const r = await api('pc/wb/claims/open', { method: 'POST', body: JSON.stringify({ dir: row?.folder || '' }) }).catch((err) => { toast(err.message, 8000); return null; });
+      if (r?.files) toast(r.missing?.length ? `«Готовые документы»: ${r.files.length} файл(а). Не хватает: ${r.missing.join('; ')}` : `«Готовые документы»: ${r.files.length} файл(а) — всё для отправки`, 8000);
+      return;
+    }
     if (act === 'reprep') {
       // Документы старой версии (без места для подписи) — подготовить этого продавца заново.
       if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии (этап 1)'); return; }
