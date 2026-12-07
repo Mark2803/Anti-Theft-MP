@@ -423,6 +423,8 @@ $('#wb-settings').addEventListener('submit', async (e) => {
 });
 // --- Жалобы на продавцов ВБ (04.12.2026) ---
 let claims = null;
+let checkQueue = []; // этап 4: кого можно проверять по очереди / «Проверено для всех»
+let checkBusy = false;
 let prepBusy = false; // идёт подготовка документов (кнопку «на всех» ведёт renderPrep)
 const ruDay = (d) => (d ? String(d).split('-').reverse().join('.') : '—');
 let claimsMissing = new Set();
@@ -786,6 +788,11 @@ function renderClaimRows() {
   const fresh = (g) => { const r = byKey[g.key]; return !r || r.status === 'closed' || (r.status !== 'filed' && g.count > (r.nms || []).length); };
   const check = rows.filter((r) => r.status === 'prepared' || old(r));
   const toPrep = (claims.ready || []).filter((g) => fresh(g) && !check.some((r) => r.key === g.key));
+  // «Проверять по очереди» и «Проверено для всех» (07.12.2026, Марк): только те, чьи документы есть на компьютере.
+  checkQueue = PC ? check.filter((r) => !old(r) && !lost(r)).map((r) => r.key) : [];
+  $('#cl-check-all-row').hidden = !checkQueue.length || checkBusy;
+  $('#cl-carousel').textContent = `Проверять по очереди (${checkQueue.length})`;
+  $('#cl-check-all').textContent = `Проверено для всех (${checkQueue.length})`;
   const card4 = (r) => {
     const g = (claims.ready || []).find((x) => x.key === r.key);
     // «Подготовить заново» — у каждого продавца всегда (06.12.2026, Марк: «как сформировать документы только для одного продавца
@@ -824,6 +831,63 @@ function renderClaimRows() {
 }
 // Окно просмотра документов продавца: вкладки-документы, внизу — «Проверено ✓» и «Ошибки» (только на этапе 4).
 let viewKey = '';
+// Карусель проверки (07.12.2026, Марк: «не нажимать для каждого по отдельности»): окно просмотра открывает продавцов подряд;
+// «Проверено ✓» / «Ошибки» / «Пропустить →» — сразу следующий. Подпись — один раз в конце (если «Подписывать сразу»).
+let carousel = null; // { list, i, ok, bad, skip }
+function carouselShow() {
+  const c = carousel;
+  if (!c || c.i >= c.list.length) return carouselEnd();
+  openViewer(c.list[c.i], true);
+  $('#cv-pos').hidden = false; $('#cv-pos').textContent = `Продавец ${c.i + 1} из ${c.list.length}`;
+  $('#cv-skip').hidden = false; $('#cv-stop').hidden = false;
+}
+async function carouselNext(kind) {
+  if (!carousel) return;
+  carousel[kind]++; carousel.i++;
+  carouselShow();
+}
+async function carouselEnd() {
+  const c = carousel; carousel = null;
+  $('#cv-pos').hidden = true; $('#cv-skip').hidden = true; $('#cv-stop').hidden = true;
+  if ($('#cl-viewer').open) closeViewer();
+  if (!c) return;
+  toast(`Проверка по очереди: проверено ${c.ok}, с ошибками ${c.bad}, пропущено ${c.skip}${c.i < c.list.length ? `, не дошли до ${c.list.length - c.i}` : ''}.`, 9000);
+  if (c.ok) await autoSign();
+  await loadClaims().catch(() => {}); await load().catch(() => {});
+}
+async function autoSign() {
+  if (!(PC && signInfo?.autoSign && signInfo?.ok)) return;
+  await api('pc/wb/sign/run', { method: 'POST', body: JSON.stringify({ auto: true }) }).then(() => { toast('Робот подписи ставит факсимиле проверенным…', 6000); claimsWatch(); }).catch((err) => toast(err.message, 6000));
+}
+if (PC) {
+  $('#cl-carousel').addEventListener('click', () => {
+    if (!checkQueue.length) return;
+    carousel = { list: [...checkQueue], i: 0, ok: 0, bad: 0, skip: 0 };
+    carouselShow();
+  });
+  $('#cv-skip').addEventListener('click', () => carouselNext('skip'));
+  $('#cv-stop').addEventListener('click', () => carouselEnd());
+  // «Проверено для всех»: без просмотра — только после явного подтверждения.
+  $('#cl-check-all').addEventListener('click', async () => {
+    const list = [...checkQueue]; if (!list.length) return;
+    if (!confirm(`Отметить «Проверено ✓» документы всех ${list.length} продавцов, не открывая их?\n\nОшибку в документах (чужое фото, не тот продавец) тогда никто не увидит до отправки в ВБ. Надёжнее — «Проверять по очереди».`)) return;
+    checkBusy = true; $('#cl-check-all-row').hidden = true;
+    const box = $('#cl-prep-progress'); box.hidden = false; $('#cl-prep-result').hidden = true;
+    let ok = 0; const errs = [];
+    for (let i = 0; i < list.length; i++) {
+      $('#cl-prep-title').textContent = `Отмечаю «Проверено ✓»: ${i + 1} из ${list.length}`;
+      $('#cl-prep-text').textContent = '';
+      $('#cl-prep-bar').value = Math.round((100 * i) / list.length);
+      try { await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key: list[i], action: 'checked' }) }); ok++; } catch (err) { errs.push(err.message); }
+    }
+    checkBusy = false;
+    $('#cl-prep-title').textContent = `«Проверено ✓» отмечено: ${ok} из ${list.length}`;
+    $('#cl-prep-bar').value = 100;
+    const res = $('#cl-prep-result'); res.hidden = !errs.length; res.textContent = errs.length ? `Не отмечено ${errs.length}: ${[...new Set(errs)].slice(0, 3).join('; ')}` : ''; res.classList.add('err');
+    if (ok) await autoSign();
+    await loadClaims().catch(() => {}); await load().catch(() => {});
+  });
+}
 function openViewer(key, check) {
   const r = claims?.rows.find((x) => x.key === key); if (!r) return;
   viewKey = key;
@@ -834,7 +898,7 @@ function openViewer(key, check) {
   showDoc(key, docsList[0][0]);
   $('#cv-acts').hidden = !check; $('#cv-hint').hidden = !check;
   $('#cv-err').hidden = true; $('#cv-err').reset();
-  $('#cl-viewer').showModal();
+  if (!$('#cl-viewer').open) $('#cl-viewer').showModal();
 }
 $('#cv-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-f]'); if (!b) return;
@@ -858,13 +922,25 @@ async function showDoc(key, f) {
   } catch (err) { msg.textContent = String(err.message || err); }
 }
 const closeViewer = () => { $('#cl-viewer').close(); $('#cv-frame').src = 'about:blank'; if (docUrl) { URL.revokeObjectURL(docUrl); docUrl = ''; } };
-$('#cv-close').addEventListener('click', closeViewer);
-$('#cv-ok').addEventListener('click', async () => { try { await markChecked(viewKey); closeViewer(); await loadClaims(); await load(); } catch (err) { toast(err.message, 6000); } });
+$('#cv-close').addEventListener('click', () => (carousel ? carouselEnd() : closeViewer()));
+$('#cl-viewer').addEventListener('cancel', (e) => { if (carousel) { e.preventDefault(); carouselEnd(); } });
+$('#cv-ok').addEventListener('click', async () => {
+  if (carousel) {
+    try { await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key: viewKey, action: 'checked' }) }); await carouselNext('ok'); } catch (err) { toast(err.message, 6000); }
+    return;
+  }
+  try { await markChecked(viewKey); closeViewer(); await loadClaims(); await load(); } catch (err) { toast(err.message, 6000); }
+});
 // «Ошибки»: поле «что не так» прямо в окне просмотра.
 $('#cv-bad').addEventListener('click', () => { $('#cv-err').hidden = false; $('#cv-err').elements.why.focus(); });
 $('#cv-err').addEventListener('submit', async (e) => {
   e.preventDefault();
-  try { if (await markRejected(viewKey, e.currentTarget.elements.why.value)) { closeViewer(); await loadClaims(); } } catch (err) { toast(err.message, 6000); }
+  try {
+    if (await markRejected(viewKey, e.currentTarget.elements.why.value)) {
+      if (carousel) { await carouselNext('bad'); return; }
+      closeViewer(); await loadClaims();
+    }
+  } catch (err) { toast(err.message, 6000); }
 });
 // «Проверено ✓»: этап 4 → 5; если включено «Подписывать сразу» и файл подписи есть — робот подписи начинает сам.
 async function markChecked(key) {

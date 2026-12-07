@@ -209,6 +209,10 @@
           <a id="cl-zip" class="btn ghost" href="#" download>Скачать всё архивом</a>
           <button id="cl-redo-missing" class="red" type="button" hidden>Подготовить заново всех без документов</button>
         </div>
+        <div class="row" id="cl-check-all-row" hidden>
+          <button id="cl-carousel" class="blue big" type="button">Проверять по очереди</button>
+          <button id="cl-check-all" class="ghost" type="button">Проверено для всех</button>
+        </div>
         <div id="cl-prep-progress" class="prep-progress" hidden>
           <div class="prep-line"><b id="cl-prep-title"></b> <span id="cl-prep-text"></span></div>
           <progress id="cl-prep-bar" max="100" value="0"></progress>
@@ -273,7 +277,7 @@
     <!-- Просмотр документов продавца: вкладки-документы и «Проверено ✓» внизу (06.12.2026) -->
     <dialog id="cl-viewer" class="viewer">
       <div class="viewer-head">
-        <div><b id="cv-name"></b> <span class="hint" id="cv-sub"></span></div>
+        <div><span class="tag" id="cv-pos" hidden></span> <b id="cv-name"></b> <span class="hint" id="cv-sub"></span></div>
         <div class="chips" id="cv-tabs" role="tablist" aria-label="Документы"></div>
         <button class="ghost" type="button" id="cv-close" aria-label="Закрыть">✕</button>
       </div>
@@ -285,6 +289,10 @@
           <input name="why" placeholder="Что не так: например, «не тот ИНН», «чужое фото в доказательствах»" autocomplete="off" required>
           <button class="red" type="submit">Сохранить ошибки</button>
         </form>
+        <span class="viewer-acts" id="cv-nav">
+          <button class="ghost" type="button" id="cv-stop" hidden>Остановить проверку</button>
+          <button class="ghost" type="button" id="cv-skip" hidden>Пропустить →</button>
+        </span>
         <span class="viewer-acts" id="cv-acts">
           <button class="red big" type="button" id="cv-bad">Ошибки</button>
           <button class="blue big" type="button" id="cv-ok">Проверено ✓</button>
