@@ -212,11 +212,11 @@ function startSources(cfg) {
 }
 function startPrepare(cfg, only = '', why = '') {
   if (claims.busy || sources.busy) return false;
-  Object.assign(claims, { busy: true, text: why || 'Готовлю документы…', dir: '' });
+  Object.assign(claims, { busy: true, text: why || 'Готовлю документы…', dir: '', ok: null, phase: 'sources', done: 0, total: 0, current: '', startedAt: Date.now() });
   Object.assign(sources, { stop: false, done: 0, total: 0 });
-  prepareClaims({ call: (q, m, b) => serverCall(cfg, q, m, b), chromePath: cfg.browser, cfg, only, sources, log: (m) => { claims.text = m; console.log(m); } })
-    .then((r) => { Object.assign(claims, { text: r.text, dir: r.dir || '' }); })
-    .catch((e) => { claims.text = `Не получилось: ${e.message}`; })
+  prepareClaims({ call: (q, m, b) => serverCall(cfg, q, m, b), chromePath: cfg.browser, cfg, only, sources, state: claims, log: (m) => { claims.text = m; console.log(m); } })
+    .then((r) => { Object.assign(claims, { text: r.text, dir: r.dir || '', ok: r.ok !== false, phase: '' }); })
+    .catch((e) => { Object.assign(claims, { text: `Не получилось: ${e.message}`, ok: false, phase: '' }); })
     .finally(() => { claims.busy = false; });
   return true;
 }
@@ -330,7 +330,7 @@ const server = http.createServer(async (req, res) => {
       // only — один продавец (проба: «сначала на одного, посмотреть, как пройдёт»).
       // only — ключ продавца или список (у кого документов на компьютере нет — «Подготовить заново всех без документов»).
       const only = Array.isArray(b.only) ? b.only.map(String).filter(Boolean).slice(0, 500) : String(b.only || '');
-      if (!startPrepare(cfg, only)) return send(res, 409, { error: 'Документы уже готовятся' });
+      if (!startPrepare(cfg, only)) return send(res, 409, { error: claims.busy ? `Документы уже готовятся${claims.total ? `: ${claims.done} из ${claims.total}` : ''} — ход виден на этапе 4, дождитесь конца.` : 'Сейчас идёт подбор исходников — дождитесь конца, потом нажмите ещё раз.' });
       return send(res, 200, claimsStatus());
     }
     // У каких продавцов документов на компьютере нет (06.12.2026, Марк: «папка продавца, документы — ошибки, ничего не отображается»):

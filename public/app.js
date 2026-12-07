@@ -423,6 +423,7 @@ $('#wb-settings').addEventListener('submit', async (e) => {
 });
 // --- Жалобы на продавцов ВБ (04.12.2026) ---
 let claims = null;
+let prepBusy = false; // идёт подготовка документов (кнопку «на всех» ведёт renderPrep)
 const ruDay = (d) => (d ? String(d).split('-').reverse().join('.') : '—');
 let claimsMissing = new Set();
 async function loadClaims() {
@@ -432,8 +433,10 @@ async function loadClaims() {
     for (const [k, v] of Object.entries(claims.profile)) if (f.elements[k]) { if (f.elements[k].type === 'checkbox') f.elements[k].checked = v; else f.elements[k].value = v; }
   }
   $('#cl-ready').textContent = claims.noSeller?.length ? `Копий без продавца (в жалобы не войдут): ${claims.noSeller.length}.` : '';
-  $('#cl-prepare').disabled = !claims.ready.length;
-  $('#cl-prepare').textContent = `Подготовить документы на всех (${claims.ready.length})`;
+  if (!prepBusy) {
+    $('#cl-prepare').disabled = !claims.ready.length;
+    $('#cl-prepare').textContent = `Подготовить документы на всех (${claims.ready.length})`;
+  }
   const pcUrl = (pth, q = {}) => `api/pc/${pth}?${new URLSearchParams({ k: KEY, ...q })}`;
   renderStages();
   $('#cl-zip').hidden = !PC || !claims.rows.some((r) => ['prepared', 'checked', 'signed', 'filled'].includes(r.status));
@@ -461,6 +464,7 @@ async function loadClaims() {
   // Окно открыли, пока документы готовятся (или уже готовы) — показать, что делает робот и чем кончилось.
   if (PC && !clTimer) {
     api('pc/wb/claims/status').then((s) => {
+      renderPrep(s);
       if (s.busy || s.sources?.busy || s.fill?.running || s.recheck?.running || s.sign?.busy || s.fill?.queue?.running) claimsWatch();
       else if (s.text) { const m = $('#cl-msg'); m.hidden = false; m.style.whiteSpace = 'pre-line'; m.textContent = s.text; }
     }).catch(() => {});
@@ -630,6 +634,43 @@ $('#claims-body').addEventListener('click', async (e) => {
     await loadClaims(); await load();
   } catch (err) { toast(err.message); }
 });
+// Ход подготовки документов — прямо на этапе 4, у кнопки (07.12.2026, Марк: «не вижу прогресс выполнения»).
+let prepLastReload = 0;
+function renderPrep(s) {
+  const box = $('#cl-prep-progress'); if (!box || !s) return;
+  const src = s.sources || {};
+  const res = $('#cl-prep-result');
+  if (s.busy) {
+    box.hidden = false; res.hidden = true;
+    const min = s.startedAt ? Math.round((Date.now() - s.startedAt) / 60000) : 0;
+    let pct = 0; let title = ''; let text = '';
+    if (s.phase === 'docs' && s.total) {
+      pct = Math.round((100 * s.done) / s.total);
+      const left = s.done >= 3 ? Math.max(1, Math.round((((Date.now() - (s.docsAt || s.startedAt)) / s.done) * (s.total - s.done)) / 60000)) : null;
+      title = `Шаг 2 из 2 — документы: ${s.done} из ${s.total} продавцов (${pct} %)`;
+      text = `${s.current ? `сейчас: «${s.current}»` : ''}${left ? ` · осталось примерно ${left} мин` : ''}`;
+    } else {
+      pct = src.total ? Math.round((100 * src.done) / src.total) : 0;
+      title = `Шаг 1 из 2 — подбор исходников${src.total ? `: ${src.done} из ${src.total} (${pct} %)` : '…'}`;
+      text = src.text || s.text || '';
+    }
+    $('#cl-prep-title').textContent = title;
+    $('#cl-prep-text').textContent = `${text}${min ? ` · идёт ${min} мин` : ''}`;
+    $('#cl-prep-bar').value = pct;
+    prepBusy = true; $('#cl-prepare').disabled = true; $('#cl-prepare').textContent = s.total ? `Готовлю… ${s.done} из ${s.total}` : 'Готовлю…';
+    // Карточки продавцов обновляются по ходу (раз в 20 с), а не только в конце.
+    if (s.phase === 'docs' && Date.now() - prepLastReload > 20000) { prepLastReload = Date.now(); loadClaims().catch(() => {}); }
+    return;
+  }
+  prepBusy = false;
+  if (s.ok === true || s.ok === false) {
+    box.hidden = false;
+    $('#cl-prep-title').textContent = s.ok ? 'Документы готовы' : 'Документы не подготовлены';
+    $('#cl-prep-text').textContent = s.total ? `${s.done} из ${s.total} продавцов` : '';
+    $('#cl-prep-bar').value = s.ok ? 100 : (s.total ? Math.round((100 * s.done) / s.total) : 0);
+    res.hidden = false; res.textContent = s.text || ''; res.style.whiteSpace = 'pre-line'; res.classList.toggle('err', !s.ok);
+  }
+}
 // Пока готовятся документы или заполняется форма — показываем, что делает робот.
 let clTimer = null;
 function claimsWatch() {
@@ -637,6 +678,7 @@ function claimsWatch() {
   clTimer = setInterval(async () => {
     try {
       const s = await api('pc/wb/claims/status');
+      renderPrep(s);
       const m = $('#cl-msg');
       const src = s.sources || {};
       const srcLine = src.phase ? `${src.text}${src.total ? ` (${Math.round((100 * src.done) / src.total)} %)` : ''}` : '';
@@ -655,7 +697,7 @@ if (PC) {
   $('#cl-prepare').addEventListener('click', async () => {
     if ($('#cl-profile').dataset.dirty) { toast('Сначала сохраните данные для претензии'); return; }
     if (claims?.gaps.length && !confirm(`Не заполнено: ${claims.gaps.join(', ')}. В претензии на этих местах будут пустые линии (можно дописать ручкой). Продолжить?`)) return;
-    try { await api('pc/wb/claims/prepare', { method: 'POST', body: '{}' }); toast('Готовлю документы — папка откроется сама.'); claimsWatch(); } catch (err) { toast(err.message); }
+    try { await api('pc/wb/claims/prepare', { method: 'POST', body: '{}' }); toast('Готовлю документы — ход виден здесь, на этапе 4.', 6000); claimsWatch(); } catch (err) { toast(err.message, 9000); claimsWatch(); }
   });
   $('#claims-body').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-only]'); if (!b) return;

@@ -77,7 +77,9 @@ async function toPdf(browser, html, file) {
 
 // Подготовить документы. call(path, method, body) — запрос к серверу «Антивора» (с ключом робота).
 // only — ключ продавца: подготовить только его (проба на одном продавце).
-export async function prepareClaims({ call, chromePath, cfg = {}, log = console.log, only = '', sources = {} }) {
+export async function prepareClaims({ call, chromePath, cfg = {}, log = console.log, only = '', sources = {}, state = {} }) {
+  // state — ход для страницы (07.12.2026, Марк: «не вижу прогресс»): phase, done, total, current.
+  Object.assign(state, { phase: 'sources', done: 0, total: 0, current: '' });
   let batch = await call('/api/ozon/wb-claims/batch');
   // Сначала — исходники (04.12.2026): обновить указатель папки и подобрать файл к каждой копии.
   const srcNote = [];
@@ -101,6 +103,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
   mkdirSync(dayDir, { recursive: true });
   const gaps = profileGaps(profile);
   if (gaps.length) log(`Внимание: не заполнено — ${gaps.join(', ')}. В претензии на этих местах будут пустые линии (можно дописать ручкой).`);
+  Object.assign(state, { phase: 'docs', done: 0, total: groups.length, current: '', docsAt: Date.now() });
   const browser = await pdfBrowser(chromePath);
   const all = [];
   const done = [];
@@ -114,6 +117,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
       // Подготовка заново: старая подпись и «Готовые документы» больше не годятся (07.12.2026).
       for (const f of ['претензия-подписана.pdf', 'подпись.json']) rmSync(path.join(dir, f), { force: true });
       rmSync(path.join(dir, 'Готовые документы'), { recursive: true, force: true });
+      state.current = g.name;
       log(`${i + 1}/${groups.length}: «${g.name}» — ${g.items.length} арт.`);
       try { await attachIcons(g, browser, batch.profile?.sourcesDir, log); } catch (e) { log(`Плашки из «Иконки» не проверены: ${String(e.message || e).split('\n')[0]}`); }
       attachSources(g, dir, batch.profile?.sourcesDir);
@@ -129,6 +133,7 @@ export async function prepareClaims({ call, chromePath, cfg = {}, log = console.
       writeFileSync(path.join(dir, 'ПРОЧТИ.txt'), readmeText(g, profile, day));
       await call('/api/ozon/wb-claims/mark', 'POST', { key: g.key, action: 'prepared', id: g.id, name: g.name, nms: g.items.map((x) => x.nm), folder: dir });
       done.push(g.name);
+      state.done = done.length;
     }
     if (!want.length) await toPdf(browser, htmlPage('Все претензии для печати', all.join('')), path.join(dayDir, 'ВСЕ претензии для печати.pdf'));
   } finally { await browser.close().catch(() => {}); }

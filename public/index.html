@@ -209,6 +209,11 @@
           <a id="cl-zip" class="btn ghost" href="#" download>Скачать всё архивом</a>
           <button id="cl-redo-missing" class="red" type="button" hidden>Подготовить заново всех без документов</button>
         </div>
+        <div id="cl-prep-progress" class="prep-progress" hidden>
+          <div class="prep-line"><b id="cl-prep-title"></b> <span id="cl-prep-text"></span></div>
+          <progress id="cl-prep-bar" max="100" value="0"></progress>
+          <p id="cl-prep-result" class="note" hidden></p>
+        </div>
         <p id="cl-ready" class="hint"></p>
         <div id="cl-ready-list" class="cl-cards"></div>
         <details class="fold" id="cl-src-box">
