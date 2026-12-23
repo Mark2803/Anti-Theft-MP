@@ -71,6 +71,38 @@ export class WbClient extends OzonClient {
     return b ? imageUrl(nm, b, k) : '';
   }
 
+  // Открыть окно «Найти товары по фото» (значок камеры) и положить в него файл. Запасной путь — старое поле в строке поиска.
+  // true — файл принят, false — поля для фото на странице нет.
+  async tryAttach(file) {
+    const page = this.page;
+    const cam = page.locator('#searchByImageFormAbNew, [data-wba-header-name="Search_photo"]:not(.hide)').first();
+    await cam.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
+    const input = page.locator('#popUpFileInput');
+    // Страница могла ещё не «ожить», и первый щелчок по камере пропал — щёлкаем до трёх раз.
+    for (let i = 0; i < 3; i++) {
+      await cam.click({ timeout: 5000 }).catch(() => page.evaluate(() => document.querySelector('#searchByImageFormAbNew')?.click()).catch(() => {}));
+      if (await input.waitFor({ state: 'attached', timeout: 5000 }).then(() => true).catch(() => false)) break;
+    }
+    for (const field of [input, page.locator('input[type=file][name=photo]').first()]) {
+      if (!(await field.count().catch(() => 0))) continue;
+      if (await field.setInputFiles(file, { timeout: 15_000 }).then(() => true).catch(() => false)) return true;
+    }
+    return false;
+  }
+
+  // Поля для фото нет (23.12.2026, Марк: «отвалился после 30 секунд») — снимок и адрес страницы в журнал, обновить страницу
+  // и попробовать то же фото ещё раз. Не вышло и тогда — ошибка: прогон пропускает это фото и идёт к следующему.
+  async attachPhoto(file) {
+    if (await this.tryAttach(file)) return;
+    this.log('  поле для загрузки фото на странице ВБ не появилось — обновляю страницу и пробую это фото ещё раз');
+    await this.saveDebug('wb-photo-upload-1');
+    await this.page.goto(`${WB}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+    if (!(await this.waitReady())) throw new BlockedError('Wildberries ограничил доступ, проверка не пройдена — прогон остановлен');
+    if (await this.tryAttach(file)) { this.log('  со второй попытки фото загрузилось'); return; }
+    await this.saveDebug('wb-photo-upload-2');
+    throw new Error('на странице ВБ нет поля для загрузки фото, и после обновления страницы тоже (снимок — debug/wb-photo-upload-2.png)');
+  }
+
   // Поиск по фото: загрузить файл с компьютера → (рамка на всё фото) → «Найти товар» → товары выдачи.
   // Ответ: { id, url, items: [{ nm, title, supplier, supplierId, pics, rank, image }] }.
   async photoSearch(file, { wholeImage = true } = {}) {
@@ -94,15 +126,8 @@ export class WbClient extends OzonClient {
     page.on('request', onReq);
     page.on('response', onResp);
     try {
-      // 1. Окно «Найти товары по фото».
-      const cam = page.locator('#searchByImageFormAbNew, [data-wba-header-name="Search_photo"]:not(.hide)').first();
-      await cam.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
-      await cam.click({ timeout: 10_000 }).catch(() => page.evaluate(() => document.querySelector('#searchByImageFormAbNew')?.click()).catch(() => {}));
-      const input = page.locator('#popUpFileInput');
-      const popup = await input.waitFor({ state: 'attached', timeout: 15_000 }).then(() => true).catch(() => false);
-      // 2. Файл с компьютера. Запасной путь — старое поле выбора файла в строке поиска.
-      if (popup) await input.setInputFiles(file);
-      else await page.locator('input[type=file][name=photo]').first().setInputFiles(file);
+      // 1–2. Окно «Найти товары по фото» и файл с компьютера.
+      await this.attachPhoto(file);
       // 3. Окно «Выберите область с товаром» (cropper.js). Ждём, пока ВБ разберёт фото.
       const crop = await page.waitForFunction(() => Boolean(document.querySelector('.popup-crop-search-image__cropper-container img.cropper-hidden')?.cropper), null, { timeout: 60_000 }).then(() => true).catch(() => false);
       if (crop) {

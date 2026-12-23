@@ -2,6 +2,7 @@
 // план своих фото и прогон целиком на подставном браузере и подставной нейросети.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WbClient, BlockedError } from '../src/wb/client.js';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -238,4 +239,29 @@ test('прогон ВБ: предел фото внутри карточек з�
   assert.match(a.run.notes.join('\n'), /предел 7 фото/);
   const b = await run({ morePhotos: false });
   assert.equal(b.downloaded.length, 0);
+});
+
+// 23.12.2026: поле для фото не появилось — страница обновляется, то же фото пробуется ещё раз.
+function uploadClient(results) {
+  const c = new WbClient({ log: () => {} });
+  const seen = { tries: 0, reloads: 0, shots: [] };
+  c.page = { goto: async () => { seen.reloads++; } };
+  c.tryAttach = async () => results[seen.tries++];
+  c.waitReady = async () => true;
+  c.saveDebug = async (name) => { seen.shots.push(name); };
+  return { c, seen };
+}
+test('ВБ: нет поля для фото — обновить страницу и повторить один раз', async () => {
+  const ok = uploadClient([true]);
+  await ok.c.attachPhoto('a.png');
+  assert.deepEqual(ok.seen, { tries: 1, reloads: 0, shots: [] });
+  const second = uploadClient([false, true]);
+  await second.c.attachPhoto('a.png');
+  assert.deepEqual(second.seen, { tries: 2, reloads: 1, shots: ['wb-photo-upload-1'] });
+  const never = uploadClient([false, false]);
+  await assert.rejects(never.c.attachPhoto('a.png'), (e) => !(e instanceof BlockedError) && /нет поля для загрузки фото/.test(e.message));
+  assert.deepEqual(never.seen, { tries: 2, reloads: 1, shots: ['wb-photo-upload-1', 'wb-photo-upload-2'] });
+  const blocked = uploadClient([false]);
+  blocked.c.waitReady = async () => false;
+  await assert.rejects(blocked.c.attachPhoto('a.png'), BlockedError);
 });
