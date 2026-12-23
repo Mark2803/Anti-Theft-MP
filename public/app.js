@@ -429,6 +429,7 @@ $('#wb-settings').addEventListener('submit', async (e) => {
 });
 // --- Жалобы на продавцов ВБ (04.12.2026) ---
 let claims = null;
+let resetRows = []; // «Начать проверку заново»: у кого есть что сбрасывать
 let checkQueue = []; // этап 4: кого можно проверять по очереди / «Проверено для всех»
 let checkBusy = false;
 let prepBusy = false; // идёт подготовка документов (кнопку «на всех» ведёт renderPrep)
@@ -799,6 +800,9 @@ function renderClaimRows() {
   $('#cl-check-all-row').hidden = !checkQueue.length || checkBusy;
   $('#cl-carousel').textContent = `Проверять по очереди (${checkQueue.length})`;
   $('#cl-check-all').textContent = `Проверено для всех (${checkQueue.length})`;
+  // «Начать проверку заново» — на этапах 4 и 5, когда есть что сбрасывать (кого именно — решает и сервер, resetChecks).
+  resetRows = rows.filter((r) => ['checked', 'signed'].includes(r.status) || (r.status === 'prepared' && r.problem));
+  for (const b of document.querySelectorAll('[data-reset-checks]')) { b.hidden = !resetRows.length; b.textContent = `Начать проверку заново (${resetRows.length})…`; }
   const card4 = (r) => {
     const g = (claims.ready || []).find((x) => x.key === r.key);
     // «Подготовить заново» — у каждого продавца всегда (06.12.2026, Марк: «как сформировать документы только для одного продавца
@@ -905,7 +909,22 @@ function openViewer(key, check) {
   $('#cv-acts').hidden = !check; $('#cv-hint').hidden = !check;
   $('#cv-err').hidden = true; $('#cv-err').reset();
   if (!$('#cl-viewer').open) $('#cl-viewer').showModal();
+  $('#cl-viewer').focus(); // клавиши Y / N — сразу, без щелчка
 }
+// «Начать проверку заново» (23.12.2026, Марк: «как очищать результат, чтобы всё проверять заново?»).
+for (const b of document.querySelectorAll('[data-reset-checks]')) b.addEventListener('click', async () => {
+  const n = (st) => resetRows.filter((r) => r.status === st).length;
+  if (!confirm(`Начать проверку заново? Продавцов: ${resetRows.length} (проверено ${n('checked')}, подписано ${n('signed')}, с ошибками ${n('prepared')}).\n\nОтметки снимутся, все они вернутся на этап 4. Документы на компьютере останутся. Поданные жалобы и уже заполненные формы не изменятся.`)) return;
+  try {
+    if (PC) {
+      const s = await api('pc/wb/claims/status');
+      if (s.busy || s.sign?.busy || s.fill?.running || s.fill?.queue?.running) { toast('Робот сейчас готовит, подписывает или отправляет документы. Дождитесь конца или остановите его, потом сбросьте.', 7000); return; }
+    }
+    const r = await api('ozon/wb-claims/reset-checks', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+    toast(`Проверка начата заново: вернулись на этап 4 — ${r.count}.`, 7000);
+    await loadClaims(); await load();
+  } catch (err) { toast(err.message, 7000); }
+});
 $('#cv-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-f]'); if (!b) return;
   for (const x of $('#cv-tabs').children) x.setAttribute('aria-pressed', String(x === b));
@@ -930,13 +949,36 @@ async function showDoc(key, f) {
 const closeViewer = () => { $('#cl-viewer').close(); $('#cv-frame').src = 'about:blank'; if (docUrl) { URL.revokeObjectURL(docUrl); docUrl = ''; } };
 $('#cv-close').addEventListener('click', () => (carousel ? carouselEnd() : closeViewer()));
 $('#cl-viewer').addEventListener('cancel', (e) => { if (carousel) { e.preventDefault(); carouselEnd(); } });
+// Клавиши в окне просмотра (23.12.2026, Марк: «полуавтоматический контроль через Y и Т»): по месту клавиши, а не по букве,
+// поэтому работают и в русской раскладке: Y (Н) — «Проверено ✓», N (Т) — «Ошибки», → — пропустить (при проверке по очереди).
+let answering = false; // ответ ещё сохраняется — второе нажатие не должно попасть в следующего продавца
+$('#cl-viewer').addEventListener('keydown', (e) => {
+  if ($('#cv-acts').hidden || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.target.closest('input, textarea')) return;
+  if (!['KeyY', 'KeyN', 'ArrowRight'].includes(e.code) || (e.code === 'ArrowRight' && !carousel)) return;
+  e.preventDefault();
+  if (answering) return;
+  if (e.code === 'KeyN') { $('#cv-bad').click(); return; }
+  if (e.code === 'ArrowRight') { $('#cv-skip').click(); return; }
+  // «Проверено» клавишей — только когда документ уже виден: иначе легко отметить то, чего не видел.
+  if ($('#cv-frame').hidden) { toast('Документ ещё не открылся — дождитесь его или нажмите «Проверено ✓» мышкой.'); return; }
+  $('#cv-ok').click();
+});
+// Щелчок по PDF забирает клавиатуру себе (просмотрщик Chrome) — возвращаем её окну, иначе Y / N молчат.
+window.addEventListener('blur', () => setTimeout(() => {
+  if ($('#cl-viewer').open && !$('#cv-acts').hidden && document.activeElement === $('#cv-frame')) { $('#cv-frame').blur(); $('#cl-viewer').focus(); }
+}, 150));
 $('#cv-ok').addEventListener('click', async () => {
+  if (answering) return;
+  answering = true;
+  try { await answerOk(); } finally { answering = false; }
+});
+async function answerOk() {
   if (carousel) {
     try { await api('ozon/wb-claims/mark', { method: 'POST', body: JSON.stringify({ key: viewKey, action: 'checked' }) }); await carouselNext('ok'); } catch (err) { toast(err.message, 6000); }
     return;
   }
   try { await markChecked(viewKey); closeViewer(); await loadClaims(); await load(); } catch (err) { toast(err.message, 6000); }
-});
+}
 // «Ошибки»: поле «что не так» прямо в окне просмотра.
 $('#cv-bad').addEventListener('click', () => { $('#cv-err').hidden = false; $('#cv-err').elements.why.focus(); });
 $('#cv-err').addEventListener('submit', async (e) => {
@@ -978,6 +1020,7 @@ if (!PC) {
     // Робот сообщает серверу о начале не сразу — обновим страницу несколько раз, дальше она обновляется сама.
     for (const s of [15, 40, 90]) setTimeout(() => load().catch(() => {}), s * 1000);
   });
+  $('#cl-keys-hint').textContent = 'Проверка по очереди с клавишами Y / Т — в окне «Антивор» на компьютере (ярлык на рабочем столе): там документы открываются подряд.';
   $('#st-review').insertAdjacentHTML('afterend', '<span class="hint">«Проверка глазами» — в окне «Антивор» на компьютере.</span>');
 }
 if (PC) {

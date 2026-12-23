@@ -213,6 +213,8 @@
           <button id="cl-carousel" class="blue big" type="button">Проверять по очереди</button>
           <button id="cl-check-all" class="ghost" type="button">Проверено для всех</button>
         </div>
+        <p class="hint" id="cl-keys-hint">«Проверять по очереди» — документы продавцов открываются подряд, отвечать можно клавишами: <kbd>Y</kbd> — «Проверено ✓», <kbd>N</kbd> (русская <kbd>Т</kbd>) — «Ошибки», <kbd>→</kbd> — пропустить, <kbd>Esc</kbd> — закончить.</p>
+        <div class="row"><button id="cl-reset-checks" class="ghost" type="button" data-reset-checks hidden>Начать проверку заново…</button></div>
         <div id="cl-prep-progress" class="prep-progress" hidden>
           <div class="prep-line"><b id="cl-prep-title"></b> <span id="cl-prep-text"></span></div>
           <progress id="cl-prep-bar" max="100" value="0"></progress>
@@ -244,6 +246,7 @@
           <button id="cl-sign-stop" class="red" type="button" hidden>Остановить</button>
         </div>
         <p class="hint">Робот ставит факсимиле (файл подписи — этап 1) только в документы с отметкой «Проверено ✓».</p>
+        <div class="row"><button id="cl-reset-checks-5" class="ghost" type="button" data-reset-checks hidden>Начать проверку заново…</button></div>
         <div id="cl-sign-rows" class="cl-cards"></div>
       </div>
     </details>
@@ -275,7 +278,7 @@
     </details>
 
     <!-- Просмотр документов продавца: вкладки-документы и «Проверено ✓» внизу (06.12.2026) -->
-    <dialog id="cl-viewer" class="viewer">
+    <dialog id="cl-viewer" class="viewer" tabindex="-1">
       <div class="viewer-head">
         <div><span class="tag" id="cv-pos" hidden></span> <b id="cv-name"></b> <span class="hint" id="cv-sub"></span></div>
         <div class="chips" id="cv-tabs" role="tablist" aria-label="Документы"></div>
@@ -284,7 +287,7 @@
       <iframe id="cv-frame" title="Документ"></iframe>
       <div id="cv-msg" class="viewer-msg" hidden></div>
       <div class="viewer-foot">
-        <span class="hint" id="cv-hint">Просмотрите все документы (вкладки сверху). Всё верно — «Проверено ✓». Есть ошибки — «Ошибки» и коротко, что не так.</span>
+        <span class="hint" id="cv-hint">Просмотрите все документы (вкладки сверху). Всё верно — «Проверено ✓». Есть ошибки — «Ошибки» и коротко, что не так. Клавиши: <kbd>Y</kbd> — проверено, <kbd>N</kbd> (<kbd>Т</kbd>) — ошибки.</span>
         <form class="viewer-err" id="cv-err" hidden>
           <input name="why" placeholder="Что не так: например, «не тот ИНН», «чужое фото в доказательствах»" autocomplete="off" required>
           <button class="red" type="submit">Сохранить ошибки</button>

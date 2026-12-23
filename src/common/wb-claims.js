@@ -464,6 +464,20 @@ export function markClaim(log, key, action, opt = {}) {
   return { ...log, [key]: e };
 }
 
+// «Начать проверку заново» (23.12.2026, Марк): снять у всех «Проверено», «Подписано» и «Ошибки» — все снова ждут проверки на этапе 4.
+// Документы остаются. Не трогаем поданные и закрытые жалобы и «Форма заполнена»: её могли уже отправить вручную.
+export const isResettable = (e) => ['checked', 'signed'].includes(e?.status) || (e?.status === 'prepared' && Boolean(e.problem));
+export function resetChecks(log, day) {
+  const next = { ...log }; let count = 0;
+  for (const [key, e] of Object.entries(log || {})) {
+    if (!isResettable(e)) continue;
+    count++;
+    next[key] = { ...e, status: 'prepared', checkedAt: '', signedAt: '', problem: '', problemAt: '',
+      history: [...(e.history || []), { at: day, text: 'Проверка начата заново — документы снова ждут проверки' }].slice(-30) };
+  }
+  return { log: next, count };
+}
+
 // Строки для таблицы на странице: сколько дней осталось, просрочено ли. Сначала то, что требует действия.
 export function claimRows(log, today) {
   const order = { overdue: 0, filled: 1, signed: 2, checked: 3, prepared: 4, filed: 5, closed: 6 };

@@ -17,7 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
-import { normalizeProfile, profileGaps, claimGroups, markClaim, claimRows, claimStats, statsCsv, recheckTargets, claimStages } from './src/common/wb-claims.js';
+import { normalizeProfile, profileGaps, claimGroups, markClaim, resetChecks, claimRows, claimStats, statsCsv, recheckTargets, claimStages } from './src/common/wb-claims.js';
 import { mergeMatches, chooseSource, pickSource, SOURCE_MIN } from './src/common/sources.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
@@ -565,6 +565,17 @@ const server = http.createServer(async (req, res) => {
           if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) return fail(res, 400, 'BAD', 'Проверьте e-mail');
           await update(FILES.wbClaimProfile, {}, () => profile);
           return send(res, 200, { ok: true, profile, gaps: profileGaps(profile) });
+        }
+        // «Начать проверку заново» (23.12.2026): снять «Проверено» / «Подписано» / «Ошибки» у всех, кто ещё не отправлен. Сначала — копия журнала.
+        if (p === '/api/ozon/wb-claims/reset-checks' && req.method === 'POST') {
+          const b = await readBody(req);
+          if (b.confirm !== true) return fail(res, 400, 'BAD', 'Нужно подтверждение');
+          const backup = path.join(DIR, `backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+          mkdirSync(backup, { recursive: true });
+          if (existsSync(FILES.wbClaims)) copyFileSync(FILES.wbClaims, path.join(backup, path.basename(FILES.wbClaims)));
+          let count = 0;
+          await update(FILES.wbClaims, {}, (cur) => { const r = resetChecks(cur, mskDate()); count = r.count; return r.log; });
+          return send(res, 200, { ok: true, count, backup: path.basename(backup) });
         }
         if (p === '/api/ozon/wb-claims/mark' && req.method === 'POST') {
           const b = await readBody(req);

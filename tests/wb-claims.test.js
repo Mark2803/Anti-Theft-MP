@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  claimGroups, claimBody, evidenceBody, markClaim, claimRows, addDays, normalizeProfile, profileGaps,
+  claimGroups, claimBody, evidenceBody, markClaim, resetChecks, claimRows, addDays, normalizeProfile, profileGaps,
   safeName, folderName, docSlot, claimKey, CLAIM_DAYS, WB_FORM, readmeText, rightsBody,
 } from '../src/common/wb-claims.js';
 
@@ -85,6 +85,22 @@ test('журнал: подано → срок 10 дней, просрочка, �
   log = markClaim(log, '111', 'closed', { day: '2026-12-16', note: 'убрали фото' });
   assert.equal(claimRows(log, '2026-12-20')[0].phase, 'closed');
   assert.throws(() => markClaim(log, '111', 'нечто', { day: '2026-12-16' }));
+});
+
+test('«Начать проверку заново»: снимает проверку, подпись и ошибки, отправленное не трогает', () => {
+  const day = '2026-12-23'; let log = {};
+  const go = (key, ...acts) => { for (const a of ['prepared', ...acts]) log = markClaim(log, key, a, { day, name: key, nms: ['100001'], folder: `C:\\${key}`, ...(a === 'rejected' ? { note: 'не тот ИНН' } : {}) }); };
+  go('new'); go('checked', 'checked'); go('signed', 'checked', 'signed'); go('bad', 'rejected');
+  go('filled', 'checked', 'signed', 'filled'); go('filed', 'checked', 'signed', 'filed'); go('closed', 'filed', 'closed');
+  const r = resetChecks(log, day);
+  assert.equal(r.count, 3);
+  for (const k of ['checked', 'signed', 'bad']) {
+    const e = r.log[k];
+    assert.deepEqual([e.status, e.checkedAt, e.signedAt, e.problem, e.folder], ['prepared', '', '', '', `C:\\${k}`]);
+    assert.equal(markClaim(r.log, k, 'checked', { day })[k].status, 'checked');
+  }
+  for (const k of ['new', 'filled', 'filed', 'closed']) assert.equal(r.log[k], log[k]);
+  assert.equal(log.checked.status, 'checked', 'исходный журнал не изменён');
 });
 
 test('просроченные — первыми', () => {
