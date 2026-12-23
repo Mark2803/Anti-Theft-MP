@@ -403,6 +403,7 @@ export const CLAIM_STATUS = {
   filled: 'Форма заполнена — нажмите «Отправить»',
   filed: 'Подано',
   closed: 'Закрыто',
+  cleared: 'Убран из списка',
 };
 
 export function markClaim(log, key, action, opt = {}) {
@@ -415,6 +416,7 @@ export function markClaim(log, key, action, opt = {}) {
   if (action === 'prepared') {
     // Новая подготовка после закрытой/поданной жалобы — новый круг.
     Object.assign(e, { status: 'prepared', preparedAt: day, folder: opt.folder || '', checkedAt: '', signedAt: '', filledAt: '', filedAt: '', deadline: '', ticket: '', closedAt: '', problem: '', problemAt: '' });
+    delete e.clearedFrom; delete e.clearedNms;
     e.history.push({ at: day, text: `Документы подготовлены (${e.nms.length} арт.)` });
   } else if (action === 'checked') {
     // Этап 4: Марк просмотрел документы. Подписывать и отправлять можно только проверенное.
@@ -478,6 +480,38 @@ export function resetChecks(log, day) {
   return { log: next, count };
 }
 
+// «Очистить раздел» (23.12.2026, Марк: «мне нужно очистить раздел 4, а я не могу»): продавцы уходят из списка этапа 4 или 5.
+// Ничего не удаляется: документы остаются на компьютере, прежний статус — в clearedFrom, вернуть можно restoreCleared.
+// Обратно продавец приходит сам, если его документы подготовили заново или у него нашлись новые копии (артикул не из clearedNms).
+// ready — продавцы с подтверждёнными копиями (claimGroups().groups): без документов они тоже стоят на этапе 4.
+const hasNew = (e, g) => { const known = e.status === 'cleared' ? e.clearedNms || [] : e.nms || []; return (g.items || []).some((x) => !known.includes(x.nm)); };
+export function clearStage(log, stage, day, ready = []) {
+  const next = { ...log }; const groups = new Map(ready.map((g) => [g.key, g])); let count = 0;
+  const put = (e, from) => {
+    count++;
+    const nms = (groups.get(e.key)?.items || []).map((x) => x.nm);
+    next[e.key] = { ...e, status: 'cleared', clearedFrom: from, clearedNms: [...new Set([...(e.nms || []), ...(e.clearedNms || []), ...nms])],
+      history: [...(e.history || []), { at: day, text: `Убран из списка (раздел ${stage === 'sign' ? 5 : 4} очищен)` }].slice(-30) };
+  };
+  for (const e of Object.values(log || {})) {
+    if (stage === 'sign' ? e.status === 'checked' : e.status === 'prepared' || (e.status === 'filled' && !e.signedAt)) put(e, e.status);
+    else if (stage === 'prepare' && e.status === 'cleared' && groups.has(e.key) && hasNew(e, groups.get(e.key))) put(e, e.clearedFrom);
+  }
+  if (stage === 'prepare') for (const g of ready) if (!next[g.key]) put({ key: g.key, id: g.id || '', name: g.name || '', nms: [], history: [] }, '');
+  return { log: next, count };
+}
+export function restoreCleared(log, day) {
+  const next = { ...log }; let count = 0;
+  for (const [key, e] of Object.entries(log || {})) {
+    if (e.status !== 'cleared') continue;
+    count++;
+    if (!e.clearedFrom) { delete next[key]; continue; } // документов ещё не было — снова «Документы не готовы»
+    const { clearedFrom, clearedNms, ...rest } = e;
+    next[key] = { ...rest, status: clearedFrom, history: [...(e.history || []), { at: day, text: 'Возвращён в список' }].slice(-30) };
+  }
+  return { log: next, count };
+}
+
 // Строки для таблицы на странице: сколько дней осталось, просрочено ли. Сначала то, что требует действия.
 export function claimRows(log, today) {
   const order = { overdue: 0, filled: 1, signed: 2, checked: 3, prepared: 4, filed: 5, closed: 6 };
@@ -525,7 +559,7 @@ export function docSlot(label) {
 // log — журнал жалоб, suspects — все находки. По каждому продавцу журнала — каждый артикул с текущим состоянием.
 export function claimStats(log, suspects) {
   const stateText = (s) => (!s ? 'нет в списке находок' : s.state === 'removed' ? 'удалена / фото заменили' : 'карточка на месте');
-  return Object.values(log || {}).map((e) => {
+  return Object.values(log || {}).filter((e) => !(e.status === 'cleared' && !e.clearedFrom)).map((e) => {
     const skus = (e.nms || []).map((nm) => {
       const s = suspects?.[`wb${nm}`];
       return {
@@ -579,7 +613,7 @@ export function claimStages(suspects, log, ready = [], gaps = []) {
   // Продавцы, у которых документы ещё не готовили или находки добавились после подготовки.
   const fresh = ready.filter((g) => {
     const e = log?.[g.key];
-    return !e || e.status === 'closed' || (e.status !== 'filed' && (g.items || []).some((x) => !(e.nms || []).includes(x.nm)));
+    return !e || e.status === 'closed' || (e.status !== 'filed' && hasNew(e, g));
   });
   // «Форма заполнена» без подписи — документы старой версии (до 06.12.2026): их надо подготовить заново (этап 4 покажет).
   const oldFilled = entries.filter((e) => e.status === 'filled' && !e.signedAt).length;

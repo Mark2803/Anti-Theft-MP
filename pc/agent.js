@@ -226,7 +226,13 @@ function startPrepare(cfg, only = '', why = '') {
 // Ничего не отправляется: Марк смотрит документы, подписывает и сам даёт команду по каждому продавцу.
 review.onFinish = (st) => {
   if (!(st.results || []).some((r) => /^wb/.test(r.sku) && r.verdict === 'copy' && !r.error)) return;
-  startPrepare(loadConfig(), '', 'Проверка закончена — готовлю документы для жалоб ВБ…');
+  // Убранных из списка («Очистить раздел», 23.12.2026) сами не возвращаем — только если у них нашлись новые копии.
+  const cfg = loadConfig(); const why = 'Проверка закончена — готовлю документы для жалоб ВБ…';
+  serverCall(cfg, '/api/ozon/wb-claims').then((d) => {
+    const off = new Map(d.rows.filter((r) => r.status === 'cleared').map((r) => [r.key, (r.clearedNms || []).length]));
+    const keys = d.ready.filter((g) => !off.has(g.key) || g.count > off.get(g.key)).map((g) => g.key);
+    if (!off.size) startPrepare(cfg, '', why); else if (keys.length) startPrepare(cfg, keys, why);
+  }).catch((e) => console.log(`Документы не готовлю: ${e.message}`));
 };
 
 const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  claimGroups, claimBody, evidenceBody, markClaim, resetChecks, claimRows, addDays, normalizeProfile, profileGaps,
+  claimGroups, claimBody, evidenceBody, markClaim, resetChecks, clearStage, restoreCleared, claimStages, claimRows, addDays, normalizeProfile, profileGaps,
   safeName, folderName, docSlot, claimKey, CLAIM_DAYS, WB_FORM, readmeText, rightsBody,
 } from '../src/common/wb-claims.js';
 
@@ -101,6 +101,31 @@ test('«Начать проверку заново»: снимает прове�
   }
   for (const k of ['new', 'filled', 'filed', 'closed']) assert.equal(r.log[k], log[k]);
   assert.equal(log.checked.status, 'checked', 'исходный журнал не изменён');
+});
+
+test('«Очистить раздел»: этап пустеет, отправленное на месте, можно вернуть, новые копии приходят сами', () => {
+  const day = '2026-12-23'; let log = {};
+  const go = (key, ...acts) => { for (const a of ['prepared', ...acts]) log = markClaim(log, key, a, { day, name: key, nms: ['100001'], folder: `C:\\${key}`, ...(a === 'rejected' ? { note: 'x' } : {}) }); };
+  go('new'); go('bad', 'rejected'); go('checked', 'checked'); go('signed', 'checked', 'signed'); go('filed', 'filed');
+  const g = (key, ...nms) => ({ key, name: key, items: nms.map((nm) => ({ nm })) });
+  const ready = [g('new', '100001'), g('bad', '100001'), g('checked', '100001'), g('nodocs', '100005')];
+  const wait = (l, r = ready) => Object.fromEntries(claimStages({}, l, r).map((x) => [x.id, x.wait]));
+  assert.equal(wait(log).prepare, 3);
+  const c = clearStage(log, 'prepare', day, ready);
+  assert.equal(c.count, 3);
+  assert.deepEqual([wait(c.log).prepare, wait(c.log).sign, wait(c.log).send], [0, 1, 1]);
+  assert.equal(c.log.new.folder, 'C:\\new');
+  for (const k of ['checked', 'signed', 'filed']) assert.equal(c.log[k], log[k]);
+  assert.equal(clearStage(c.log, 'prepare', day, ready).count, 0);
+  // Новая копия у убранного продавца — он снова на этапе 4; подготовка документов тоже возвращает.
+  assert.equal(wait(c.log, [g('new', '100001', '100009')]).prepare, 1);
+  assert.equal(markClaim(c.log, 'new', 'prepared', { day, nms: ['100001'] }).new.status, 'prepared');
+  const five = clearStage(c.log, 'sign', day, ready);
+  assert.deepEqual([five.count, wait(five.log).sign], [1, 0]);
+  const back = restoreCleared(five.log, day);
+  assert.equal(back.count, 4);
+  assert.deepEqual(wait(back.log), wait(log));
+  assert.deepEqual([back.log.bad.problem, back.log.checked.status, back.log.nodocs, back.log.new.clearedFrom], ['x', 'checked', undefined, undefined]);
 });
 
 test('просроченные — первыми', () => {

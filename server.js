@@ -17,7 +17,7 @@ import { applyUserEdit, applyBulk, summarize, complaintText, STATUSES, newSuspec
 import { localRepo, readAiKeys } from './src/ozon/repo.js';
 import { suspectsCsv, exportList } from './src/common/csv.js';
 import { SKU_TXT_LIMIT, ozonSkus, packSkus, skuTxtName, wbBySeller, wbSellerText } from './src/common/sku-txt.js';
-import { normalizeProfile, profileGaps, claimGroups, markClaim, resetChecks, claimRows, claimStats, statsCsv, recheckTargets, claimStages } from './src/common/wb-claims.js';
+import { normalizeProfile, profileGaps, claimGroups, markClaim, resetChecks, clearStage, restoreCleared, claimRows, claimStats, statsCsv, recheckTargets, claimStages } from './src/common/wb-claims.js';
 import { mergeMatches, chooseSource, pickSource, SOURCE_MIN } from './src/common/sources.js';
 import { refreshOwn, needsRefresh, localOwn, mergeOwn, excludeOwn } from './src/common/own-skus.js';
 import { DIR, FILES, scanRunning } from './src/ozon/files.js';
@@ -566,15 +566,22 @@ const server = http.createServer(async (req, res) => {
           await update(FILES.wbClaimProfile, {}, () => profile);
           return send(res, 200, { ok: true, profile, gaps: profileGaps(profile) });
         }
-        // «Начать проверку заново» (23.12.2026): снять «Проверено» / «Подписано» / «Ошибки» у всех, кто ещё не отправлен. Сначала — копия журнала.
-        if (p === '/api/ozon/wb-claims/reset-checks' && req.method === 'POST') {
+        // Разделы 4 и 5 (23.12.2026): reset-checks — снять «Проверено» / «Подписано» / «Ошибки» у всех, кто ещё не отправлен;
+        // clear { stage } — убрать продавцов из списка; restore — вернуть убранных. Сначала — копия журнала.
+        const mass = p.match(/^\/api\/ozon\/wb-claims\/(reset-checks|clear|restore)$/);
+        if (mass && req.method === 'POST') {
           const b = await readBody(req);
           if (b.confirm !== true) return fail(res, 400, 'BAD', 'Нужно подтверждение');
+          if (mass[1] === 'clear' && !['prepare', 'sign'].includes(b.stage)) return fail(res, 400, 'BAD', 'Очищаются только разделы 4 и 5');
+          const ready = mass[1] === 'clear' ? (await readyGroups()).groups : [];
           const backup = path.join(DIR, `backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
           mkdirSync(backup, { recursive: true });
           if (existsSync(FILES.wbClaims)) copyFileSync(FILES.wbClaims, path.join(backup, path.basename(FILES.wbClaims)));
           let count = 0;
-          await update(FILES.wbClaims, {}, (cur) => { const r = resetChecks(cur, mskDate()); count = r.count; return r.log; });
+          await update(FILES.wbClaims, {}, (cur) => {
+            const r = mass[1] === 'clear' ? clearStage(cur, b.stage, mskDate(), ready) : mass[1] === 'restore' ? restoreCleared(cur, mskDate()) : resetChecks(cur, mskDate());
+            count = r.count; return r.log;
+          });
           return send(res, 200, { ok: true, count, backup: path.basename(backup) });
         }
         if (p === '/api/ozon/wb-claims/mark' && req.method === 'POST') {

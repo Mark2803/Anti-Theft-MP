@@ -214,7 +214,7 @@
           <button id="cl-check-all" class="ghost" type="button">Проверено для всех</button>
         </div>
         <p class="hint" id="cl-keys-hint">«Проверять по очереди» — документы продавцов открываются подряд, отвечать можно клавишами: <kbd>Y</kbd> — «Проверено ✓», <kbd>N</kbd> (русская <kbd>Т</kbd>) — «Ошибки», <kbd>→</kbd> — пропустить, <kbd>Esc</kbd> — закончить.</p>
-        <div class="row"><button id="cl-reset-checks" class="ghost" type="button" data-reset-checks hidden>Начать проверку заново…</button></div>
+        <div class="row"><button id="cl-clear-4" class="ghost" type="button" data-clear-stage="prepare">Очистить раздел 4…</button><button id="cl-reset-checks" class="ghost" type="button" data-reset-checks>Начать проверку заново…</button></div>
         <div id="cl-prep-progress" class="prep-progress" hidden>
           <div class="prep-line"><b id="cl-prep-title"></b> <span id="cl-prep-text"></span></div>
           <progress id="cl-prep-bar" max="100" value="0"></progress>
@@ -222,6 +222,12 @@
         </div>
         <p id="cl-ready" class="hint"></p>
         <div id="cl-ready-list" class="cl-cards"></div>
+        <details class="fold" id="cl-cleared-box" hidden>
+          <summary><span class="s-title">Убранные из списка</span><span class="s-sub" id="cl-cleared-sub"></span></summary>
+          <p class="hint">Документы этих продавцов остались на компьютере. «Вернуть всех» — снова показать их там, где они были. Подготовить документы заново — «Подготовить документы на всех».</p>
+          <div class="row"><button id="cl-restore" class="ghost" type="button">Вернуть всех в список</button></div>
+          <p class="hint" id="cl-cleared-names"></p>
+        </details>
         <details class="fold" id="cl-src-box">
           <summary><span class="s-title">Исходники к копиям</span><span class="s-sub" id="cl-src-sub"></span></summary>
           <p class="hint">Робот подбирает к каждой копии 3 самых похожих файла из папки исходников; лучший (от 60 %) идёт в документы. Проверьте: «Подтвердить»,
@@ -246,7 +252,7 @@
           <button id="cl-sign-stop" class="red" type="button" hidden>Остановить</button>
         </div>
         <p class="hint">Робот ставит факсимиле (файл подписи — этап 1) только в документы с отметкой «Проверено ✓».</p>
-        <div class="row"><button id="cl-reset-checks-5" class="ghost" type="button" data-reset-checks hidden>Начать проверку заново…</button></div>
+        <div class="row"><button id="cl-clear-5" class="ghost" type="button" data-clear-stage="sign">Очистить раздел 5…</button><button id="cl-reset-checks-5" class="ghost" type="button" data-reset-checks>Начать проверку заново…</button></div>
         <div id="cl-sign-rows" class="cl-cards"></div>
       </div>
     </details>

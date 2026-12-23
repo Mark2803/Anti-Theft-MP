@@ -432,6 +432,7 @@ $('#wb-settings').addEventListener('submit', async (e) => {
 });
 // --- Жалобы на продавцов ВБ (04.12.2026) ---
 let claims = null;
+let clearCount = { prepare: 0, sign: 0 }; // «Очистить раздел»: сколько продавцов на этапах 4 и 5
 let resetRows = []; // «Начать проверку заново»: у кого есть что сбрасывать
 let checkQueue = []; // этап 4: кого можно проверять по очереди / «Проверено для всех»
 let checkBusy = false;
@@ -795,7 +796,7 @@ function renderClaimRows() {
   const rows = claims.rows || [];
   const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
   // Этап 4: продавцы, у которых документы ещё не готовы (или добавились артикулы), и те, чьи документы ждут проверки.
-  const fresh = (g) => { const r = byKey[g.key]; return !r || r.status === 'closed' || (r.status !== 'filed' && g.count > (r.nms || []).length); };
+  const fresh = (g) => { const r = byKey[g.key]; return !r || r.status === 'closed' || (r.status !== 'filed' && g.count > ((r.status === 'cleared' ? r.clearedNms : r.nms) || []).length); };
   const check = rows.filter((r) => r.status === 'prepared' || old(r));
   const toPrep = (claims.ready || []).filter((g) => fresh(g) && !check.some((r) => r.key === g.key));
   // «Проверять по очереди» и «Проверено для всех» (07.12.2026, Марк): только те, чьи документы есть на компьютере.
@@ -805,7 +806,14 @@ function renderClaimRows() {
   $('#cl-check-all').textContent = `Проверено для всех (${checkQueue.length})`;
   // «Начать проверку заново» — на этапах 4 и 5, когда есть что сбрасывать (кого именно — решает и сервер, resetChecks).
   resetRows = rows.filter((r) => ['checked', 'signed'].includes(r.status) || (r.status === 'prepared' && r.problem));
-  for (const b of document.querySelectorAll('[data-reset-checks]')) { b.hidden = !resetRows.length; b.textContent = `Начать проверку заново (${resetRows.length})…`; }
+  for (const b of document.querySelectorAll('[data-reset-checks]')) b.textContent = `Начать проверку заново (${resetRows.length})…`;
+  // «Очистить раздел» — видна всегда; сколько продавцов уйдёт из списка (закрытые жалобы остаются в журнале).
+  clearCount = { prepare: check.length + toPrep.filter((g) => byKey[g.key]?.status !== 'closed').length, sign: rows.filter((r) => r.status === 'checked').length };
+  for (const b of document.querySelectorAll('[data-clear-stage]')) { const st = b.dataset.clearStage; b.textContent = `Очистить раздел ${st === 'sign' ? 5 : 4} (${clearCount[st]})…`; }
+  const cleared = rows.filter((r) => r.status === 'cleared');
+  $('#cl-cleared-box').hidden = !cleared.length;
+  $('#cl-cleared-sub').textContent = `Продавцов: ${cleared.length}`;
+  $('#cl-cleared-names').textContent = cleared.map((r) => r.name).join(', ');
   const card4 = (r) => {
     const g = (claims.ready || []).find((x) => x.key === r.key);
     // «Подготовить заново» — у каждого продавца всегда (06.12.2026, Марк: «как сформировать документы только для одного продавца
@@ -819,7 +827,7 @@ function renderClaimRows() {
     ...check.map(card4),
     ...toPrep.map((g) => `<div class="cl-card"><div class="cl-who"><b>${esc(g.name)}</b>${g.id ? ` <span class="hint">№ ${esc(g.id)}</span>` : ''}<br><span class="tag">Документы не готовы</span><br><span class="hint">${g.count} арт. — копии подтверждены, можно готовить претензию.</span></div><div class="cl-docs"></div>
       <div class="cl-main">${only(g.key, g.name, PC ? 'Подготовить документы' : 'Подготовить (в приложении)', 'blue')}</div></div>`),
-  ].join('') || `<p class="hint">${rows.some((r) => ['checked', 'signed'].includes(r.status)) ? 'Все документы проверены — дальше этап 5 «Подпись».' : 'Новых копий для жалоб нет: отметьте находки «Копия» на этапе 3.'}</p>`;
+  ].join('') || `<p class="hint">${rows.some((r) => r.status === 'cleared') ? 'Раздел пуст: продавцы убраны из списка. Чтобы начать заново — «Подготовить документы на всех», вернуть как было — «Убранные из списка» ниже.' : rows.some((r) => ['checked', 'signed'].includes(r.status)) ? 'Все документы проверены — дальше этап 5 «Подпись».' : 'Новых копий для жалоб нет: отметьте находки «Копия» на этапе 3.'}</p>`;
   // Этап 5. Проверенные — ждут подписи.
   const sign = rows.filter((r) => r.status === 'checked');
   $('#cl-sign-rows').innerHTML = sign.length ? `<details class="sub-fold" open><summary>Ждут подписи (${sign.length})</summary>${sign.map((r) => `<div class="cl-card cl-${r.phase}">${who(r)}
@@ -915,19 +923,32 @@ function openViewer(key, check) {
   $('#cl-viewer').focus(); // клавиши Y / N — сразу, без щелчка
 }
 // «Начать проверку заново» (23.12.2026, Марк: «как очищать результат, чтобы всё проверять заново?»).
-for (const b of document.querySelectorAll('[data-reset-checks]')) b.addEventListener('click', async () => {
-  const n = (st) => resetRows.filter((r) => r.status === st).length;
-  if (!confirm(`Начать проверку заново? Продавцов: ${resetRows.length} (проверено ${n('checked')}, подписано ${n('signed')}, с ошибками ${n('prepared')}).\n\nОтметки снимутся, все они вернутся на этап 4. Документы на компьютере останутся. Поданные жалобы и уже заполненные формы не изменятся.`)) return;
+// Общее для массовых кнопок этапов 4 и 5: пока робот работает с документами, журнал не трогаем.
+async function massClaims(path, body, done) {
   try {
     if (PC) {
       const s = await api('pc/wb/claims/status');
-      if (s.busy || s.sign?.busy || s.fill?.running || s.fill?.queue?.running) { toast('Робот сейчас готовит, подписывает или отправляет документы. Дождитесь конца или остановите его, потом сбросьте.', 7000); return; }
+      if (s.busy || s.sign?.busy || s.fill?.running || s.fill?.queue?.running) { toast('Робот сейчас готовит, подписывает или отправляет документы. Дождитесь конца или остановите его, потом повторите.', 7000); return; }
     }
-    const r = await api('ozon/wb-claims/reset-checks', { method: 'POST', body: JSON.stringify({ confirm: true }) });
-    toast(`Проверка начата заново: вернулись на этап 4 — ${r.count}.`, 7000);
+    const r = await api(`ozon/wb-claims/${path}`, { method: 'POST', body: JSON.stringify({ confirm: true, ...body }) });
+    toast(done(r.count), 8000);
     await loadClaims(); await load();
   } catch (err) { toast(err.message, 7000); }
+}
+for (const b of document.querySelectorAll('[data-reset-checks]')) b.addEventListener('click', () => {
+  if (!resetRows.length) { toast('Сбрасывать нечего: ни у кого нет отметок «Проверено», «Подписано» или «Ошибки». Чтобы убрать продавцов из списка — «Очистить раздел».', 8000); return; }
+  const n = (st) => resetRows.filter((r) => r.status === st).length;
+  if (!confirm(`Начать проверку заново? Продавцов: ${resetRows.length} (проверено ${n('checked')}, подписано ${n('signed')}, с ошибками ${n('prepared')}).\n\nОтметки снимутся, все они вернутся на этап 4. Документы на компьютере останутся. Поданные жалобы и уже заполненные формы не изменятся.`)) return;
+  massClaims('reset-checks', {}, (c) => `Проверка начата заново: вернулись на этап 4 — ${c}.`);
 });
+// «Очистить раздел 4 / 5» (23.12.2026, Марк: «нужно очистить раздел 4, а очистить я его не могу»).
+for (const b of document.querySelectorAll('[data-clear-stage]')) b.addEventListener('click', () => {
+  const stage = b.dataset.clearStage; const n = stage === 'sign' ? 5 : 4;
+  if (!clearCount[stage]) { toast(`Раздел ${n} уже пуст — очищать нечего.`); return; }
+  if (!confirm(`Очистить раздел ${n}? Из списка уйдут все продавцы: ${clearCount[stage]}.\n\nДокументы на компьютере останутся. Вернуть продавцов можно в разделе 4 — «Убранные из списка». Поданные жалобы не изменятся.`)) return;
+  massClaims('clear', { stage }, (c) => `Раздел ${n} очищен: убрано продавцов — ${c}. Вернуть: раздел 4 → «Убранные из списка».`);
+});
+$('#cl-restore').addEventListener('click', () => massClaims('restore', {}, (c) => `Вернулись в список: ${c}.`));
 $('#cv-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-f]'); if (!b) return;
   for (const x of $('#cv-tabs').children) x.setAttribute('aria-pressed', String(x === b));
