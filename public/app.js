@@ -162,7 +162,9 @@ function render() {
   const aiSel = state.settings?.aiProvider;
   if (state.ai && aiSel && aiSel !== 'none' && !state.ai.providers[aiSel]?.set) info = `<p class="err">Выбран ИИ «${esc(state.ai.providers[aiSel].name)}», но его ключ не введён — робот работает без ИИ. Вставьте ключ: <a href="#ai-key-row" class="open-ai-key">открыть поле ключа</a> или выберите там другой ИИ.</p>${info}`;
   // Версии: страница/приложение на компьютере старее сервера — значит, обновили не всё.
-  if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
+  // Сервер старше страницы (23.12.2026) — обновлять надо сервер, а не приложение.
+  const serverOld = state.version && state.version.localeCompare(APP_VERSION, 'en', { numeric: true }) < 0;
+  if (state.version && state.version !== APP_VERSION) info = `<p class="err">Эта страница — версия ${esc(APP_VERSION)}, а сервер — ${esc(state.version)}. ${serverOld ? 'Приложение уже новое, обновите сервер: в окне SSH → sudo bash /home/ivanc1539/anti-theft-mp/deploy/install.sh' : PC ? 'Обновите приложение на компьютере: PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex' : 'Обновите страницу (Ctrl+F5).'}</p>${info}`;
   // Прогон старой версии: это про прошлый прогон, а не про сейчас (02.12.2026 — Марк обновился, а красное предупреждение
   // висело до следующего прогона). В окне приложения страница — это и есть приложение: версия совпала с сервером — оно новое.
   else if (last && last.where === 'компьютер' && last.version !== state.version && !PC) info = `<p class="note">Последний прогон (${dt(last.startedAt)}) сделала прошлая версия робота${last.version ? ` (${esc(last.version)})` : ''}. Если вы уже обновили приложение на компьютере — всё в порядке: следующий прогон пройдёт новой версией, и это сообщение пропадёт. Если нет — PowerShell → irm https://raw.githubusercontent.com/Mark2803/Anti-Theft-MP/main/pc/install.ps1 | iex</p>${info}`;
@@ -408,6 +410,7 @@ function renderWb() {
   } else if (!info) info = '<p>Поиск на Wildberries ещё не запускался.</p>';
   $('#wb-run-info').innerHTML = info;
   $('#wb-pc').hidden = !PC; $('#wb-nopc').hidden = PC;
+  $('#st-scan-dir').textContent = w.photoDir ? `Фото для поиска — из папки: ${w.photoDir}` : 'Фото для поиска — из ваших карточек Ozon (своя папка не указана).';
   // Кнопка этапа 2 на сайте — по данным сервера; в приложении её состояние ставит wbRefresh().
   if (!PC) scanButton(r0.running && isWbRun(r0), r0.running && !isWbRun(r0));
   if (mp === 'wb') loadClaims().catch((err) => { $('#cl-ready').textContent = `Жалобы: ${err.message}`; });
@@ -1033,6 +1036,13 @@ async function markRejected(key, text) {
 }
 // Кнопки этапов 2 и 3: те же действия, что в блоках «Робот Wildberries» и «Проверка глазами».
 const wbRobotBox = () => document.querySelector('section.run[data-mp-only="wb"]');
+// «Папка с фото и настройки поиска» (23.12.2026, Марк: «не вижу поле „Папка с вашими фото“») — раскрыть настройки внизу страницы и встать на это поле.
+$('#st-scan-photos').addEventListener('click', () => {
+  const field = $('#wb-settings').elements.photoDir;
+  field.closest('details').open = true;
+  field.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  field.focus({ preventScroll: true });
+});
 $('#st-scan-more').addEventListener('click', () => wbRobotBox()?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('#st-review').hidden = !PC;
 if (!PC) {
