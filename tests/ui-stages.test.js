@@ -43,3 +43,13 @@ test('окно просмотра: документ продавца разре�
   assert.match(blk, /'X-Frame-Options': 'SAMEORIGIN'/);
   assert.match(blk, /'application\/pdf', inFrame/);
 });
+
+test('этап 2: кнопка запуска поиска ВБ есть и на сайте, приложение понимает её ссылку', () => {
+  const agent = readFileSync(new URL('../pc/agent.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /\$\('#st-scan'\)\.hidden/);
+  const link = js.match(/'(antivor:\/\/wb[^']*)'/)[1];
+  const re = (name) => { const m = agent.match(new RegExp(`const ${name} = /(.+)/i\\.test`)); return new RegExp(m[1], 'i'); };
+  assert.ok(re('WANT_WB').test(link));
+  for (const other of ['WANT_RUN', 'WANT_CLAIMS']) assert.ok(!re(other).test(link), `${other} не должен срабатывать`);
+  assert.ok(!re('WANT_WB').test('antivor://run'));
+});

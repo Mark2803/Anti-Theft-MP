@@ -31,6 +31,8 @@ const KEY = existsSync(keyFile) ? readFileSync(keyFile, 'utf8').trim() : (() => 
 const URL_UI = `http://127.0.0.1:${PORT}/?k=${KEY}`;
 // Запуск по ссылке со страницы «Антивора» на сайте: antivor://run — сразу запустить робота, antivor://open — открыть окно.
 const WANT_RUN = /antivor:\/*run/i.test(process.argv.slice(2).join(' '));
+// antivor://wbscan — кнопка «Искать копии на ВБ» (этап 2) на сайте (23.12.2026): запустить поиск на Wildberries и показать его вкладку.
+const WANT_WB = /antivor:\/*wbscan/i.test(process.argv.slice(2).join(' '));
 // antivor://claims — открыть папку жалоб ВБ (кнопка «Открыть папку жалоб» на странице сайта, 04.12.2026).
 const WANT_CLAIMS = /antivor:\/*claims/i.test(process.argv.slice(2).join(' '));
 // antivor://proba/<продавец> — кнопка «Только этого (проба)» на сайте (04.12.2026): окно сразу на вкладке «Wildberries»,
@@ -40,7 +42,7 @@ const PROBA = (() => {
   if (!m) return null;
   try { return decodeURIComponent(m[1]).replace(/\/+$/, '').slice(0, 200); } catch { return ''; }
 })();
-const urlUi = () => (PROBA !== null ? `${URL_UI}&mp=wb${PROBA ? `&proba=${encodeURIComponent(PROBA)}` : ''}` : URL_UI);
+const urlUi = () => (PROBA !== null ? `${URL_UI}&mp=wb${PROBA ? `&proba=${encodeURIComponent(PROBA)}` : ''}` : WANT_WB ? `${URL_UI}&mp=wb` : URL_UI);
 
 // Страница «Антивора» открывается отдельным окном-приложением Chrome/Edge со своим пустым
 // профилем (без адресной строки, без личного профиля Марка). Если браузер не найден — обычным браузером.
@@ -531,8 +533,8 @@ const server = http.createServer(async (req, res) => {
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
     // Приложение уже работает: попросим его запустить робота (если просили) и покажем окно.
-    const ask = WANT_RUN
-      ? fetch(`http://127.0.0.1:${PORT}/api/pc/run`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
+    const ask = WANT_RUN || WANT_WB
+      ? fetch(`http://127.0.0.1:${PORT}/api/pc/${WANT_WB ? 'wb/run' : 'run'}`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
       : WANT_CLAIMS
         ? fetch(`http://127.0.0.1:${PORT}/api/pc/wb/claims/open`, { method: 'POST', headers: { 'x-key': KEY, 'content-type': 'application/json' }, body: '{}' }).catch(() => {})
         : Promise.resolve();
@@ -549,6 +551,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('Это окно можно свернуть. Если его закрыть, расписание и начатый прогон продолжат работать,');
   console.log('а страницу можно снова открыть ярлыком «Антивор».');
   if (WANT_RUN && startScan()) console.log('Робот запущен по ссылке со страницы «Антивора».');
+  if (WANT_WB && startWb()) console.log('Поиск на Wildberries запущен по ссылке со страницы «Антивора».');
   if (WANT_CLAIMS) openClaimsFolder(loadConfig());
   openBrowser(urlUi());
 });

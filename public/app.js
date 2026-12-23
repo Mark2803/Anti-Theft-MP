@@ -387,6 +387,10 @@ async function bulk(action, skus) {
 
 const NUM_SETTINGS = ['topPages', 'deepPagesPerDay', 'cycleDays', 'minPhoto', 'minText', 'maxPagesPerRun', 'delayMinSec', 'delayMaxSec', 'photoPerSku', 'photoExtraPerRun', 'photoResultPages', 'photoStopEmpty', 'photoDeepTop', 'shopMaxPages', 'shopSearchPages', 'aiMaxPerRun', 'checkPages'];
 // --- Wildberries (02.12.2026) ---
+function scanButton(running, ozonRunning) {
+  $('#st-scan').disabled = Boolean(running || ozonRunning);
+  $('#st-scan').textContent = running ? 'Идёт поиск…' : ozonRunning ? 'Идёт прогон Ozon — подождите' : 'Искать копии на ВБ';
+}
 function renderWb() {
   const f = $('#wb-settings'); const w = state.settings?.wb;
   if (!w) return;
@@ -401,6 +405,8 @@ function renderWb() {
   } else if (!info) info = '<p>Поиск на Wildberries ещё не запускался.</p>';
   $('#wb-run-info').innerHTML = info;
   $('#wb-pc').hidden = !PC; $('#wb-nopc').hidden = PC;
+  // Кнопка этапа 2 на сайте — по данным сервера; в приложении её состояние ставит wbRefresh().
+  if (!PC) scanButton(r0.running && isWbRun(r0), r0.running && !isWbRun(r0));
   if (mp === 'wb') loadClaims().catch((err) => { $('#cl-ready').textContent = `Жалобы: ${err.message}`; });
   if (f.dataset.dirty) return;
   for (const k of ['photoDir', 'photosPerRun', 'maxResults', 'copyPercent', 'innerPhotos', 'innerTop', 'innerMaxPerRun']) f.elements[k].value = w[k];
@@ -962,10 +968,16 @@ async function markRejected(key, text) {
 // Кнопки этапов 2 и 3: те же действия, что в блоках «Робот Wildberries» и «Проверка глазами».
 const wbRobotBox = () => document.querySelector('section.run[data-mp-only="wb"]');
 $('#st-scan-more').addEventListener('click', () => wbRobotBox()?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-$('#st-scan').hidden = !PC;
 $('#st-review').hidden = !PC;
 if (!PC) {
-  $('#st-scan-hint').textContent = 'Поиск запускается в окне «Антивор» на компьютере (вкладка «Wildberries», этап 2). Найденное попадает в «Находки» → «Проверить».';
+  // На сайте кнопка запускает поиск через приложение на компьютере: ссылка antivor://wbscan (23.12.2026).
+  $('#st-scan-hint').textContent = 'Поиск идёт на вашем компьютере: кнопка откроет окно «Антивор» и сразу запустит робота (Chrome может спросить разрешение). Найденное попадает в «Находки» → «Проверить».';
+  $('#st-scan').addEventListener('click', () => {
+    location.href = 'antivor://wbscan';
+    toast('Запускаю поиск на Wildberries через приложение «Антивор» на компьютере. Если окно не открылось — разрешите ссылку в Chrome или обновите приложение.', 9000);
+    // Робот сообщает серверу о начале не сразу — обновим страницу несколько раз, дальше она обновляется сама.
+    for (const s of [15, 40, 90]) setTimeout(() => load().catch(() => {}), s * 1000);
+  });
   $('#st-review').insertAdjacentHTML('afterend', '<span class="hint">«Проверка глазами» — в окне «Антивор» на компьютере.</span>');
 }
 if (PC) {
@@ -1044,8 +1056,7 @@ async function wbRefresh() {
   $('#wb-state').closest('.state').classList.toggle('on', s.running);
   $('#wb-run').disabled = s.running || s.ozonRunning;
   $('#wb-stop').hidden = !s.running;
-  $('#st-scan').disabled = s.running || s.ozonRunning;
-  $('#st-scan').textContent = s.running ? 'Идёт поиск…' : s.ozonRunning ? 'Идёт прогон Ozon — подождите' : 'Искать копии на ВБ';
+  scanButton(s.running, s.ozonRunning);
   // Расписание ВБ — как у Ozon (02.12.2026).
   if (wbFirst && s.schedule) { $('#wb-sch-on').checked = s.schedule.enabled; $('#wb-sch-time').value = s.schedule.time; wbFirst = false; }
   const t = s.task || {};
