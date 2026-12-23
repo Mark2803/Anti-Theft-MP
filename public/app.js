@@ -96,6 +96,7 @@ async function load() {
 }
 
 // --- Ключи Ozon/WB «только чтение» для своих SKU (03.12.2026) ---
+// На каждой вкладке — только её ключ (23.12.2026, Марк: «почему в ВБ информация об API Озона?»).
 function showMpKeys() {
   const k = state.mpKeys;
   if (!k) return;
@@ -103,7 +104,7 @@ function showMpKeys() {
   const part = (name, key, n, at) => (key.set
     ? `${name}: ключ сохранён (…${esc(key.tail)}), ваших ${name === 'Ozon' ? 'SKU' : 'артикулов'} — ${n}${at ? `, список от ${when(at)}` : ''}`
     : `${name}: ключ не введён — сверка только с вашими SKU из настроек`);
-  $('#mp-own-info').innerHTML = `${part('Ozon', k.ozon, k.own.ozon, k.own.ozonAt)}<br>${part('Wildberries', k.wb, k.own.wb, k.own.wbAt)}`;
+  $('#mp-own-info').innerHTML = mp === 'wb' ? part('Wildberries', k.wb, k.own.wb, k.own.wbAt) : part('Ozon', k.ozon, k.own.ozon, k.own.ozonAt);
   $('#mp-ozon-id').placeholder = k.ozon.clientId || 'например 123456';
   $('#mp-ozon-key').placeholder = k.ozon.set ? `сохранён: …${k.ozon.tail} (вставьте новый, чтобы заменить)` : 'вставьте ключ';
   $('#mp-wb-token').placeholder = k.wb.set ? `сохранён: …${k.wb.tail} (вставьте новый, чтобы заменить)` : 'вставьте токен';
@@ -111,24 +112,26 @@ function showMpKeys() {
   $('#mp-wb-del').hidden = !k.wb.set;
 }
 async function mpKeysCall(path, body, wait) {
+  const wb = mp === 'wb';
   $('#mp-keys-msg').textContent = wait;
   try {
     const r = await api(path, { method: 'POST', body: JSON.stringify(body || {}) });
     const i = r.info.own;
-    $('#mp-keys-msg').textContent = !r.info.ozon.set && !r.info.wb.set ? 'Ключи не введены — сверка только с вашими SKU из настроек.'
-      : r.ok ? `✓ Ваших SKU Ozon: ${i.ozon}, артикулов WB: ${i.wb}. Они не попадут в TXT.`
-      : `✗ ${r.errors.join('; ')}`;
+    const errors = (r.errors || []).filter((e) => e.startsWith('Wildberries') === wb); // сервер обновляет оба списка, показываем свой
+    $('#mp-keys-msg').textContent = !r.info[wb ? 'wb' : 'ozon'].set ? `${wb ? 'Токен' : 'Ключ'} не введён — сверка только с вашими ${wb ? 'артикулами' : 'SKU'} из настроек.`
+      : errors.length ? `✗ ${errors.join('; ')}`
+      : wb ? `✓ Ваших артикулов ВБ: ${i.wb}. Они не попадут в TXT и в жалобы.` : `✓ Ваших SKU Ozon: ${i.ozon}. Они не попадут в TXT.`;
     toast($('#mp-keys-msg').textContent, 12000);
-    for (const id of ['#mp-ozon-id', '#mp-ozon-key', '#mp-wb-token']) $(id).value = '';
+    for (const id of wb ? ['#mp-wb-token'] : ['#mp-ozon-id', '#mp-ozon-key']) $(id).value = '';
     await load();
   } catch (e) { $('#mp-keys-msg').textContent = `✗ ${e.message}`; toast(`✗ ${e.message}`, 12000); }
 }
 $('#mp-keys-save').addEventListener('click', () => {
-  const body = { ozonClientId: $('#mp-ozon-id').value.trim(), ozonApiKey: $('#mp-ozon-key').value.trim(), wbToken: $('#mp-wb-token').value.trim() };
-  if (!body.ozonClientId && !body.ozonApiKey && !body.wbToken) return toast('Вставьте ключ Ozon или токен WB');
+  const body = mp === 'wb' ? { wbToken: $('#mp-wb-token').value.trim() } : { ozonClientId: $('#mp-ozon-id').value.trim(), ozonApiKey: $('#mp-ozon-key').value.trim() };
+  if (!Object.values(body).some(Boolean)) return toast(mp === 'wb' ? 'Вставьте токен WB' : 'Вставьте ключ Ozon');
   mpKeysCall('ozon/mp-keys', body, 'Сохраняю и загружаю ваши SKU…');
 });
-$('#mp-keys-test').addEventListener('click', () => mpKeysCall('ozon/mp-keys/test', {}, 'Загружаю ваши SKU из Ozon и WB…'));
+$('#mp-keys-test').addEventListener('click', () => mpKeysCall('ozon/mp-keys/test', {}, mp === 'wb' ? 'Загружаю ваши артикулы из ВБ…' : 'Загружаю ваши SKU из Ozon…'));
 $('#mp-ozon-del').addEventListener('click', () => { if (confirm('Удалить ключ Ozon?')) mpKeysCall('ozon/mp-keys', { remove: 'ozon' }, 'Удаляю…'); });
 $('#mp-wb-del').addEventListener('click', () => { if (confirm('Удалить токен WB?')) mpKeysCall('ozon/mp-keys', { remove: 'wb' }, 'Удаляю…'); });
 
@@ -1158,6 +1161,7 @@ document.addEventListener('click', async (e) => {
     if (mp === 'wb' && ['shops', 'disputed'].includes(view)) view = 'todo';
     selected.clear(); query = ''; $('#q').value = ''; shown = PAGE;
     render();
+    $('#mp-keys-msg').textContent = ''; showMpKeys();
     if (PC && tab.dataset.tab === 'wb') wbRefresh().catch(() => {});
     return;
   }
@@ -1501,7 +1505,7 @@ $('#sku-txt').addEventListener('click', async (e) => {
     // Последняя проверка (03.12.2026): свои SKU в файл не попадают. Говорим, сколько убрано и откуда взят список своих.
     const name = mp === 'wb' ? 'Wildberries' : 'Ozon';
     const own = (removed.length ? `Убраны ваши ${mp === 'wb' ? 'артикулы' : 'SKU'} (${removed.length}): ${removed.map((r) => r.code).join(' ')}. ` : '')
-      + (ownCheck && !ownCheck.configured ? `Внимание: ключ ${name} не введён — сверено только с вашими SKU из настроек (блок «Ваши SKU не попадают в TXT»). ` : '')
+      + (ownCheck && !ownCheck.configured ? `Внимание: ключ ${name} не введён — сверено только с вашими SKU из настроек (блок «Защита от жалобы на себя»). ` : '')
       + (ownCheck?.errors?.length ? `Внимание: ${ownCheck.errors.join('; ')} — взят прошлый список (${ownCheck.count}). ` : '');
     const ms = own ? 12000 : 3500;
     if (!files.length) return toast(own + (mp === 'wb' ? 'В этом списке нет артикулов копий Wildberries' : 'В этом списке нет SKU копий Ozon'), ms);

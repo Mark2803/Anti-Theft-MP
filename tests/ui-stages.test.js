@@ -53,3 +53,10 @@ test('этап 2: кнопка запуска поиска ВБ есть и на
   for (const other of ['WANT_RUN', 'WANT_CLAIMS']) assert.ok(!re(other).test(link), `${other} не должен срабатывать`);
   assert.ok(!re('WANT_WB').test('antivor://run'));
 });
+
+test('ключи API: поля Ozon — только на вкладке Ozon, токен WB — только на вкладке ВБ', () => {
+  const box = html.slice(html.indexOf('id="mp-keys-box"'), html.indexOf('id="mp-keys-msg"'));
+  const owner = (id) => [...box.slice(0, box.indexOf(`id="${id}"`)).matchAll(/<(?:div|span)[^>]*data-mp-only="(\w+)"/g)].pop()?.[1];
+  for (const id of ['mp-ozon-id', 'mp-ozon-key', 'mp-ozon-del']) assert.equal(owner(id), 'ozon', id);
+  for (const id of ['mp-wb-token', 'mp-wb-del']) assert.equal(owner(id), 'wb', id);
+});

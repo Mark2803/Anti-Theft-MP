@@ -164,7 +164,7 @@
   свои SKU Ozon / артикулы WB и находки своего магазина (`mySellers`, `wb.mySellers` — по названию, slug из ссылки, номеру продавца ВБ).
 - Свои SKU (решение Марка: «Антивор» берёт их сам, **без связи с «Менеджментом»**): API Ozon (`/v3/product/list` +
   `/v3/product/info/list` → `sku`, `fbo_sku`, `fbs_sku`, `sources[].sku`) и WB (`content-api /content/v2/get/cards/list` → nmID)
-  с ключами «только чтение». Ключи — блок «Ваши SKU не попадают в TXT» на странице (`POST /api/ozon/mp-keys`, `/mp-keys/test`),
+  с ключами «только чтение». Ключи — блок «Защита от жалобы на себя» на странице (с 23.12.2026 на вкладке Ozon — только ключ Ozon, на вкладке ВБ — только токен WB) (`POST /api/ozon/mp-keys`, `/mp-keys/test`),
   файл `data/ozon/mp-keys.json` (права 600, наружу — последние 4 знака). Список — `data/ozon/own-skus.json`, обновляется
   не чаще раза в 30 минут при выгрузке; при ошибке API — прошлый список. Плюс `settings.mySkus`, `originals`, `wb.myNms`.
 - `export-sku` (без `part`) отдаёт `removed` [{ code, why }] и `ownCheck` { configured, count, errors }; страница пишет, сколько
